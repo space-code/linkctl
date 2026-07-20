@@ -126,3 +126,18 @@ func bulletList(devices []Device) string {
 	}
 	return b.String()
 }
+
+func ResetIOSUniversalLinksCache(device string) error {
+	targetDevice := device
+	if targetDevice == "" {
+		targetDevice = "booted"
+	}
+
+	cmdKillInside := exec.Command("xcrun", "simctl", "spawn", targetDevice, "killall", "swcd")
+	if err := cmdKillInside.Run(); err != nil {
+		cmdKillHost := exec.Command("pkill", "-9", "swcd")
+		_ = cmdKillHost.Run()
+	}
+
+	return nil
+}
