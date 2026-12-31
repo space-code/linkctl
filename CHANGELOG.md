@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- git-cliff: end of header -->
 ## [Unreleased]
 
+### Features
+- Read xcconfig
+  - Implemented by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#63](https://github.com/space-code/linkctl/pull/63).
+
 ### Documentation
 - Add installation with Homebrew
   - Documented by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#62](https://github.com/space-code/linkctl/pull/62).
