@@ -189,7 +189,7 @@ func TestRun_LinkPath(t *testing.T) {
 		{"no path", "https://example.com", entry(appID, `"paths": ["/"]`), true, models.StatusPass, "'/' is allowed"},
 		{"no path but a query", "https://example.com?a=b", entry(appID, `"paths": ["/"]`), true, models.StatusPass, "'/?a=b' is allowed"},
 		{"empty rules", "https://example.com/a", entry(appID, `"paths": []`), false, models.StatusFail, "no valid rules"},
-		{"unclear", "https://example.com/buy", entry(appID, `"paths": ["/buy/*"]`), true, models.StatusWarning, "documentation is unclear"},
+		{"directory itself", "https://example.com/buy", entry(appID, `"paths": ["/buy/*"]`), true, models.StatusPass, "'/buy' is allowed"},
 		{"no rules", "https://example.com/a", `{"appID": "` + appID + `"}`, true, models.StatusWarning, "has no 'components' or 'paths'"},
 		{"another prefix allows", "https://example.com/a", entry("ZZZZZ12345.com.example.myapp", `"paths": ["/b"]`) + "," + entry(appID, `"paths": ["/a"]`), true, models.StatusPass, "'/a' is allowed"},
 	}

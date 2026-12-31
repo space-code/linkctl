@@ -144,12 +144,6 @@ func matchPath(server *validator.Result, host string, appIDs []string, link *url
 			Message: fmt.Sprintf("'%s' is excluded by the rule %s", shown, match.Rule),
 			Detail:  "The link opens in the browser. The first matching rule wins, put a rule that allows the link before this one",
 		}
-	case validator.Unclear:
-		return models.ValidationResult{
-			Status:  models.StatusWarning,
-			Message: fmt.Sprintf("Apple's documentation is unclear on whether '%s' matches the rule %s", shown, match.Rule),
-			Detail:  "Add a rule for this exact path, or test the link on a device",
-		}
 	case validator.NoRules:
 		return models.ValidationResult{
 			Status:  models.StatusWarning,

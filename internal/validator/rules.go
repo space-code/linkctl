@@ -13,7 +13,8 @@ import (
 
 // The matching follows Apple's documentation of applinks.Details.Components,
 // applinks.Defaults and applinks.SubstitutionVariables, and "What's New in Universal
-// Links" from WWDC 2019 (query items, "paths" next to "components") and WWDC 2020.
+// Links" from WWDC 2019 (query items, "paths" next to "components") and WWDC 2020. The
+// results were compared with "swcutil verify" of macOS.
 
 // Outcome tells whether the rules of an AASA file let a link open an app.
 type Outcome int
@@ -22,9 +23,6 @@ const (
 	NotMatched Outcome = iota // no rule covers the link
 	Allowed
 	Excluded // by a rule with "exclude", or "NOT" in "paths"
-	// Unclear means that only a rule like "/a/*" covers the link "/a". The description
-	// of wildcards rules it out, but Apple's TN3155 shows such a link as a matching one.
-	Unclear
 	// NoRules means that the entries of the app have neither "components" nor "paths".
 	NoRules
 )
@@ -68,20 +66,16 @@ func (r *Result) MatchLink(appID string, link *url.URL) LinkMatch {
 		return LinkMatch{Outcome: NoRules}
 	}
 
-	match := firstMatch(rules, link, false)
-	if lenient := firstMatch(rules, link, true); lenient.Outcome != match.Outcome {
-		match = LinkMatch{Outcome: Unclear, Rule: lenient.Rule}
-	}
+	match := firstMatch(rules, link)
 	for _, rule := range rules {
 		match.Rules = append(match.Rules, rule.source)
 	}
 	return match
 }
 
-// firstMatch applies rules to link. When lenient is set, "/a/*" also matches "/a".
-func firstMatch(rules []rule, link *url.URL, lenient bool) LinkMatch {
+func firstMatch(rules []rule, link *url.URL) LinkMatch {
 	for _, r := range rules {
-		if !r.matches(link, lenient) {
+		if !r.matches(link) {
 			continue
 		}
 		if r.exclude {
@@ -92,16 +86,23 @@ func firstMatch(rules []rule, link *url.URL, lenient bool) LinkMatch {
 	return LinkMatch{Outcome: NotMatched}
 }
 
-func (r *rule) matches(link *url.URL, lenient bool) bool {
-	path := link.EscapedPath()
-	if path == "" {
-		path = "/"
+func (r *rule) matches(link *url.URL) bool {
+	return r.matchPath(link.EscapedPath()) &&
+		r.matchText(r.fragment, link.EscapedFragment()) &&
+		r.matchQuery(link.RawQuery)
+}
+
+// matchPath ignores a trailing slash, as iOS does: "/a" and "/a/" match the same rules.
+// It is not documented, see the results of swcutil in the tests.
+func (r *rule) matchPath(path string) bool {
+	if path == "" || path == "/" {
+		return r.matchText(r.path, "/")
 	}
-	pathMatches := r.matchText(r.path, path)
-	if !pathMatches && lenient && strings.HasSuffix(r.path, "/*") {
-		pathMatches = r.matchText(strings.TrimSuffix(r.path, "/*"), path)
+	other, hasSlash := strings.CutSuffix(path, "/")
+	if !hasSlash {
+		other = path + "/"
 	}
-	return pathMatches && r.matchText(r.fragment, link.EscapedFragment()) && r.matchQuery(link.RawQuery)
+	return r.matchText(r.path, path) || r.matchText(r.path, other)
 }
 
 func (r *rule) matchQuery(rawQuery string) bool {

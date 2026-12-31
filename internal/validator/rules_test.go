@@ -69,9 +69,9 @@ func TestMatchLink(t *testing.T) {
 		{"any path", entry(`"paths": ["*"]`), "/a", validator.Allowed},
 		{"components replace paths", entry(`"paths": ["*"], "components": [{"/": "/a"}]`), "/b", validator.NotMatched},
 
-		{"directory itself", entry(`"components": [{"/": "/a/*"}]`), "/a", validator.Unclear},
-		{"excluded directory itself", entry(`"components": [{"/": "/a/*", "exclude": true}, {"/": "*"}]`), "/a", validator.Unclear},
-		{"directory itself has a rule", entry(`"components": [{"/": "/a/*"}, {"/": "/a"}]`), "/a", validator.Allowed},
+		{"directory itself", entry(`"components": [{"/": "/a/*"}]`), "/a", validator.Allowed},
+		{"excluded directory itself", entry(`"components": [{"/": "/a/*", "exclude": true}, {"/": "*"}]`), "/a", validator.Excluded},
+		{"longer name than the directory", entry(`"components": [{"/": "/a/*"}]`), "/ab", validator.NotMatched},
 		{"directory with a slash", entry(`"components": [{"/": "/a/*"}]`), "/a/", validator.Allowed},
 
 		{"case-insensitive", entry(`"components": [{"/": "/Buy", "caseSensitive": false}]`), "/bUY", validator.Allowed},
@@ -115,6 +115,62 @@ func TestMatchLink(t *testing.T) {
 			}
 			if got := validate(t, tt.applinks).MatchLink(testAppID, link); got.Outcome != tt.want {
 				t.Errorf("got %+v, want outcome %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// The expected values are the answers of "swcutil verify" from macOS 26 for the same files.
+func TestMatchLink_SameAsSwcutil(t *testing.T) {
+	const variables = `"components": [{"/": "/$(lang)_$(region)/$(food)/"}]`
+
+	tests := []struct {
+		link, rules string
+		opens       bool
+	}{
+		{"/a/b", `"components": [{"/": "/a/*"}]`, true},
+		{"/c", `"components": [{"/": "/a/*"}]`, false},
+		{"/a", `"components": [{"/": "/a/*"}]`, true},
+		{"/a", `"components": [{"/": "/a/*", "exclude": true}, {"/": "*"}]`, false},
+		{"/a/", `"components": [{"/": "/a/*"}]`, true},
+		{"", `"components": [{"/": "/"}]`, true},
+		{"/A/b", `"components": [{"/": "/a/*"}]`, false},
+		{"/A/b", `"components": [{"/": "/a/*", "caseSensitive": false}]`, true},
+		{"/a/x", `"components": [{"/": "/a/x", "exclude": true}, {"/": "/a/*"}]`, false},
+		{"/a/b/order/1", `"components": [{"/": "/*/order/?"}]`, true},
+		{"/h?n=1234&n=1", `"components": [{"/": "/h", "?": {"n": "????"}}]`, false},
+		{"/h", `"components": [{"/": "/h", "?": {"n": "*"}}]`, true},
+		{"/h?n=", `"components": [{"/": "/h", "?": {"n": "?*"}}]`, false},
+		{"/caf%C3%A9", `"components": [{"/": "/caf?", "percentEncoded": false}]`, true},
+		{"/b", `"paths": ["*"], "components": [{"/": "/a"}]`, false},
+		{"/a", `"paths": ["NOT /a", "*"]`, false},
+		{"/en_US/pizza/", variables, true},
+		{"/en_XX/pizza/", variables, false},
+		{"/en_UK/pizza/", variables, false},
+
+		{"/ab", `"components": [{"/": "/a/*"}]`, false},
+		{"/a", `"components": [{"/": "/a/"}]`, true},
+		{"/a/", `"components": [{"/": "/a"}]`, true},
+		{"/a", `"components": [{"/": "/a/?*"}]`, false},
+		{"/a", `"components": [{"/": "/a/**"}]`, true},
+		{"/a", `"components": [{"/": "/a/*/"}]`, false},
+		{"/x/a", `"components": [{"/": "/*/a/*"}]`, true},
+		{"/x", `"components": [{"/": "/*/a/*"}]`, false},
+		{"/a", `"paths": ["/a/*"]`, true},
+		{"/a", `"paths": ["/a/"]`, true},
+		{"/a", `"paths": ["NOT /a/*", "*"]`, false},
+		{"/a?x=1", `"components": [{"/": "/a/*"}]`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.link+" "+tt.rules, func(t *testing.T) {
+			t.Parallel()
+			link, err := url.Parse("https://example.com" + tt.link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			applinks := strings.Replace(entry(tt.rules), "{", `{"substitutionVariables": {"food": ["p?zza"]}, `, 1)
+			if got := validate(t, applinks).MatchLink(testAppID, link); (got.Outcome == validator.Allowed) != tt.opens {
+				t.Errorf("got %+v, swcutil says %v", got, tt.opens)
 			}
 		})
 	}
