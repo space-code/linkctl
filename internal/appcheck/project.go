@@ -10,7 +10,7 @@ import (
 	"github.com/space-code/linkctl/internal/pbxproj"
 )
 
-// LinkDomain is a host whose AASA file a target uses for universal links.
+// LinkDomain is a host whose AASA file a target uses for a service, such as universal links.
 type LinkDomain struct {
 	Host string
 	// Entries are the domains that use the file, "example.com" or "*.example.com".
@@ -49,14 +49,14 @@ func ProjectTargets(projectPath, targetFilter, configuration string) (string, []
 }
 
 // services are the prefixes of associated domains, see Apple's description of the
-// com.apple.developer.associated-domains entitlement.
-var services = []string{"applinks", "webcredentials", "activitycontinuation", "appclips"}
+// com.apple.developer.associated-domains entitlement. "authsrv" is for single sign-on
+// extensions and is not described there.
+var services = []string{"applinks", "webcredentials", "activitycontinuation", "appclips", "authsrv"}
 
-// LinkDomains returns the domains that target registers for universal links, and the
-// problems of entries that iOS cannot use. Entries of other services are left out.
-func LinkDomains(target models.XcodeTarget) ([]LinkDomain, []models.ValidationResult) {
-	var domains []LinkDomain
-	var problems []models.ValidationResult
+// Domains returns the domains that target registers for universal links ("applinks") and
+// for shared passwords and passkeys ("webcredentials"), and the problems of entries that
+// iOS cannot use. Entries of other services are left out.
+func Domains(target models.XcodeTarget) (links, credentials []LinkDomain, problems []models.ValidationResult) {
 	problem := func(status models.Status, message, detail string) {
 		problems = append(problems, models.ValidationResult{
 			Check: "Associated Domains", Status: status, Message: message, Detail: detail,
@@ -70,9 +70,12 @@ func LinkDomains(target models.XcodeTarget) ([]LinkDomain, []models.ValidationRe
 
 	for _, entry := range target.AssociatedDomains {
 		service, value, _ := strings.Cut(entry, ":")
-		if service != "applinks" {
+		domains := &links
+		if service == "webcredentials" {
+			domains = &credentials
+		} else if service != "applinks" {
 			if !slices.Contains(services, service) {
-				problem(models.StatusFail, fmt.Sprintf("'%s' has no service prefix", entry),
+				problem(models.StatusFail, fmt.Sprintf("'%s' does not start with a known service", entry),
 					"For universal links use 'applinks:<domain>'")
 			}
 			continue
@@ -80,9 +83,9 @@ func LinkDomains(target models.XcodeTarget) ([]LinkDomain, []models.ValidationRe
 
 		pattern, query, _ := strings.Cut(value, "?")
 		host := strings.TrimPrefix(pattern, "*.")
-		if withoutPort, ok := applinksWithPort(entry); ok {
+		if withoutPort, ok := applinksWithPort("applinks:" + value); ok {
 			problem(models.StatusFail, fmt.Sprintf("'%s' has no effect, iOS does not allow ports in associated domains", entry),
-				fmt.Sprintf("Change to '%s'", withoutPort))
+				fmt.Sprintf("Change to '%s:%s'", service, strings.TrimPrefix(withoutPort, "applinks:")))
 			continue
 		}
 		if note := unresolvedNote([]string{value}); note != "" {
@@ -91,22 +94,22 @@ func LinkDomains(target models.XcodeTarget) ([]LinkDomain, []models.ValidationRe
 		}
 		if host == "" || strings.ContainsAny(host, "/*:@# ") {
 			problem(models.StatusFail, fmt.Sprintf("'%s' is not a valid domain", entry),
-				"Use 'applinks:example.com' or 'applinks:*.example.com', without a scheme, a path or a trailing slash")
+				fmt.Sprintf("Use '%[1]s:example.com' or '%[1]s:*.example.com', without a scheme, a path or a trailing slash", service))
 			continue
 		}
 
-		i := slices.IndexFunc(domains, func(d LinkDomain) bool { return d.Host == host })
+		i := slices.IndexFunc(*domains, func(d LinkDomain) bool { return d.Host == host })
 		if i < 0 {
-			i = len(domains)
-			domains = append(domains, LinkDomain{Host: host})
+			i = len(*domains)
+			*domains = append(*domains, LinkDomain{Host: host})
 		}
-		d := &domains[i]
+		d := &(*domains)[i]
 		if !slices.Contains(d.Entries, pattern) {
 			d.Entries = append(d.Entries, pattern)
 		}
 		d.UsesCDN = d.UsesCDN || !strings.HasPrefix(query, "mode=")
 	}
-	return domains, problems
+	return links, credentials, problems
 }
 
 // Schemes returns the custom schemes that target registers, and the problems found.

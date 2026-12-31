@@ -239,3 +239,50 @@ func TestValidateDeepLink_Redirects(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDeepLink_WebCredentialsAtOldLocation(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apple-app-site-association" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"webcredentials": {"apps": ["ABCDE12345.com.example.app"]}}`)
+	}))
+	t.Cleanup(server.Close)
+
+	res, err := validator.ValidateDeepLink(server.URL, server.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file works for credentials, but no universal link can use it.
+	if len(res.WebCredentials) != 1 || res.Valid {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	if issues := res.FileIssues(); len(issues) != 1 || issues[0].Level != "warning" {
+		t.Errorf("file issues = %+v, want only the warning about the old location", issues)
+	}
+}
+
+// A redirected file that has nothing for universal links is still the file iOS uses.
+func TestValidateDeepLink_RedirectedWebCredentials(t *testing.T) {
+	res, err := validator.ValidateDeepLink("https://example.com/", roundTripper(func(r *http.Request) (*http.Response, error) {
+		res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: http.NoBody, Request: r}
+		switch {
+		case r.URL.Host == "example.com":
+			res.StatusCode = http.StatusMovedPermanently
+			res.Header.Set("Location", "https://www.example.com"+r.URL.Path)
+		case r.URL.Path == "/apple-app-site-association":
+			res.Body = io.NopCloser(strings.NewReader(`{"webcredentials": {"apps": ["ABCDE12345.com.example.old"]}}`))
+		default:
+			res.Body = io.NopCloser(strings.NewReader(`{"webcredentials": {"apps": ["ABCDE12345.com.example.app"]}}`))
+		}
+		return res, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(res.WebCredentials) != "[ABCDE12345.com.example.app]" || !strings.HasSuffix(res.ConfigURL, "/.well-known/apple-app-site-association") {
+		t.Errorf("read %v from %s", res.WebCredentials, res.ConfigURL)
+	}
+}

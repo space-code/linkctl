@@ -35,7 +35,8 @@ apple-app-site-association file on the server lists the app and that its rules
 
 Without a link, checks every domain and custom scheme that the project registers and
 lists the rules that open the app. It cannot know which links you use, so check the
-important ones by passing them.
+important ones by passing them. Domains for shared passwords and passkeys
+('webcredentials') are checked too: their file must list the app.
 
 Devices load that file from Apple's CDN, so its copy there is compared too. A copy that
 is out of date is a warning, because Apple updates it within 24 hours.

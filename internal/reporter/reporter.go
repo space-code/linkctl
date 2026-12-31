@@ -258,12 +258,27 @@ func PrintProjectReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Pr
 	printKV(w, cs, [][]string{{"Project", report.Project}})
 	fmt.Fprintln(w)
 
-	var failed []string
-	warned := false
+	var failedLinks, failedCredentials []string
+	warned, hasLinks := false, false
 	note := func(checks []models.ValidationResult) {
 		for _, c := range checks {
 			warned = warned || c.Status == models.StatusWarning
 		}
+	}
+	printDomain := func(d debug.DomainReport, prefix string, failed *[]string) {
+		status := models.StatusPass
+		if !d.OK {
+			status = models.StatusFail
+			*failed = append(*failed, d.Domain)
+		}
+		fmt.Fprintf(w, "  %s  %s\n", StatusIcon(cs, status), cs.Bold(prefix+d.Domain))
+		var checks strings.Builder
+		printChecks(&checks, cs, d.Checks)
+		for line := range strings.Lines(checks.String()) {
+			fmt.Fprint(w, "   "+line)
+		}
+		fmt.Fprintln(w)
+		note(d.Checks)
 	}
 	for _, t := range report.Targets {
 		fmt.Fprintf(w, " 🎯 %s\n\n", cs.Bold(t.Name))
@@ -272,33 +287,36 @@ func PrintProjectReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Pr
 			fmt.Fprintln(w)
 		}
 		note(t.Checks)
+		hasLinks = hasLinks || len(t.Domains) > 0 || len(t.Schemes) > 0
 		for _, d := range t.Domains {
-			status := models.StatusPass
-			if !d.OK {
-				status = models.StatusFail
-				failed = append(failed, d.Domain)
-			}
-			fmt.Fprintf(w, "  %s  %s\n", StatusIcon(cs, status), cs.Bold(d.Domain))
-			var checks strings.Builder
-			printChecks(&checks, cs, d.Checks)
-			for line := range strings.Lines(checks.String()) {
-				fmt.Fprint(w, "   "+line)
-			}
-			fmt.Fprintln(w)
-			note(d.Checks)
+			printDomain(d, "", &failedLinks)
+		}
+		for _, d := range t.WebCredentials {
+			printDomain(d, "webcredentials: ", &failedCredentials)
 		}
 	}
 
+	printFailed := func(message string, domains []string) {
+		if len(domains) > 0 {
+			slices.Sort(domains)
+			fmt.Fprintf(w, "  %s  %s: %s\n\n", cs.Red("✗"), message, strings.Join(slices.Compact(domains), ", "))
+		}
+	}
+	printFailed("Links may not open the app", failedLinks)
+	printFailed("Passwords and passkeys may not be shared with the app", failedCredentials)
+
+	works := "Links should open the app"
+	if !hasLinks {
+		works = "The associated domains should work"
+	}
 	switch {
-	case len(failed) > 0:
-		slices.Sort(failed)
-		fmt.Fprintf(w, "  %s  Links may not open the app: %s\n\n", cs.Red("✗"), strings.Join(slices.Compact(failed), ", "))
+	case len(failedLinks) > 0 || len(failedCredentials) > 0:
 	case !report.OK:
 		fmt.Fprintf(w, "  %s  The project has issues, see the problems above.\n\n", cs.Red("✗"))
 	case warned:
-		fmt.Fprintf(w, "  %s  Links should open the app, but see the warnings above.\n\n", cs.Yellow("⚠"))
+		fmt.Fprintf(w, "  %s  %s, but see the warnings above.\n\n", cs.Yellow("⚠"), works)
 	default:
-		fmt.Fprintf(w, "  %s  Links should open the app.\n\n", cs.Green("✅"))
+		fmt.Fprintf(w, "  %s  %s.\n\n", cs.Green("✅"), works)
 	}
 }
 

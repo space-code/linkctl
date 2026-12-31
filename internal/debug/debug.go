@@ -142,6 +142,7 @@ type verdict struct {
 	files   []*validator.Result // in the order iOS tries them
 	ok      bool                // nothing failed, including the checks of the files
 	opens   bool                // the rules let the link open the app
+	appIDs  []string            // stand for the target in the file that decided
 }
 
 // evaluate compares target and link with the AASA files from source. The files are
@@ -178,6 +179,7 @@ func evaluate(target models.XcodeTarget, link *models.DeepLink, linkURL *url.URL
 		v.ok = v.ok && file.Valid && !failed
 		if decided {
 			v.opens = !failed
+			_, v.appIDs = matchApp(target, shown, "applinks.details", file.AppIDs)
 			break
 		}
 	}
@@ -195,6 +197,8 @@ func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 	}
 
 	switch {
+	case origin.opens && cdn.opens && !shareAppID(origin.appIDs, cdn.appIDs):
+		return otherAppID(origin.appIDs, cdn.appIDs)
 	case origin.opens && cdn.opens:
 		result.Status = models.StatusPass
 		result.Message = "Devices load AASA from Apple CDN, it gives the same result"
@@ -210,6 +214,21 @@ func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 		return nil // the problem is already reported for the server
 	}
 	return result
+}
+
+// shareAppID reports whether the server and the copy on Apple's CDN list the target under
+// the same app ID. An ID with another prefix belongs to another app.
+func shareAppID(server, cdn []string) bool {
+	return slices.ContainsFunc(server, func(id string) bool { return slices.Contains(cdn, id) })
+}
+
+func otherAppID(server, cdn []string) *models.ValidationResult {
+	return &models.ValidationResult{
+		Check:   "Apple CDN",
+		Status:  models.StatusWarning,
+		Message: fmt.Sprintf("Devices load AASA from Apple CDN, which still lists '%s'", cdn[0]),
+		Detail:  fmt.Sprintf("The server lists '%s'. Apple updates its copy within 24 hours", server[0]),
+	}
 }
 
 // cdnAnswered reports whether Apple's CDN returned a file or the answer that it has none.
@@ -254,7 +273,7 @@ func cdnProblem(cdn verdict) string {
 // whether the file decides about the link, otherwise iOS tries the file of a less
 // specific domain.
 func matchServer(target models.XcodeTarget, server *validator.Result, host string, link *url.URL) ([]models.ValidationResult, bool) {
-	result, appIDs := matchApp(target, host, server.AppIDs)
+	result, appIDs := matchApp(target, host, "applinks.details", server.AppIDs)
 	result.Check = "App ID"
 	results := []models.ValidationResult{result}
 	if len(appIDs) == 0 { // no rules apply to the app
@@ -327,7 +346,7 @@ func matchPath(server *validator.Result, host string, appIDs []string, link *url
 
 // matchApp checks that the AASA file on host, which lists appIDs, lists the target.
 // It also returns the IDs that stand for the target.
-func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.ValidationResult, []string) {
+func matchApp(target models.XcodeTarget, host, section string, appIDs []string) (models.ValidationResult, []string) {
 	aasa := "AASA on " + host
 	if len(appIDs) == 0 {
 		return models.ValidationResult{
@@ -357,11 +376,7 @@ func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.V
 		}
 	}
 
-	want := target.TeamID + "." + target.BundleID
-	teamKnown := validator.IsAppID(want)
-	if !teamKnown {
-		want = "<TeamID>." + target.BundleID
-	}
+	want, teamKnown := expectedAppID(target)
 
 	switch {
 	case len(listed) == 0 && len(malformed) > 0:
@@ -374,7 +389,7 @@ func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.V
 		return models.ValidationResult{
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("'%s' is not listed in %s", target.BundleID, aasa),
-			Detail:  fmt.Sprintf("Add '%s' to 'applinks.details', it lists only: %s", want, summarize(appIDs)),
+			Detail:  fmt.Sprintf("Add '%s' to '%s', it lists only: %s", want, section, summarize(appIDs)),
 		}, nil
 	case slices.Contains(listed, want):
 		return models.ValidationResult{
@@ -407,4 +422,13 @@ func summarize(items []string) string {
 		return strings.Join(items, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(items[:maxListed], ", "), len(items)-maxListed)
+}
+
+// expectedAppID returns the app ID of target, with a placeholder and false when its team
+// is unknown.
+func expectedAppID(target models.XcodeTarget) (string, bool) {
+	if id := target.TeamID + "." + target.BundleID; validator.IsAppID(id) {
+		return id, true
+	}
+	return "<TeamID>." + target.BundleID, false
 }

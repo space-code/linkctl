@@ -185,7 +185,7 @@ func TestMatchApp(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", tt.appIDs)
+			got, _ := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", "applinks.details", tt.appIDs)
 			if got.Status != tt.want || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
 				t.Errorf("got %+v, want %s with %q", got, tt.want, tt.text)
 			}
@@ -309,6 +309,7 @@ func TestRun_AppleCDN(t *testing.T) {
 		{"old file without the app", allows, otherApp, 200, true, models.StatusWarning, "'com.example.myapp' is not listed in AASA on Apple CDN"},
 		{"no copy", allows, "", 404, true, models.StatusWarning, "no usable copy for example.com: AASA HTTP status 404 (expected 200): SWCERR00101"},
 		{"broken copy", allows, "<html>", 200, true, models.StatusWarning, "AASA is not valid JSON"},
+		{"old file with another team", allows, strings.ReplaceAll(allows, "ABCDE12345", "ZZZZZ12345"), 200, true, models.StatusWarning, "still lists 'ZZZZZ12345.com.example.myapp'"},
 		{"CDN is down", allows, "", 503, true, models.StatusSkip, "HTTP status 503"},
 		{"no response", allows, "", 0, true, models.StatusSkip, "Failed to fetch AASA"},
 		{"old copy still works", blocks, allows, 200, false, models.StatusWarning, "still opens the app"},

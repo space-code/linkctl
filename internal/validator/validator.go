@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,9 @@ func IsAppID(id string) bool {
 type Issue struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
+
+	// applinks marks an issue of the "applinks" section, which other services do not use.
+	applinks bool
 }
 
 type Result struct {
@@ -51,7 +55,10 @@ type Result struct {
 	RedirectedTo string `json:"redirected_to,omitempty"`
 	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
 	AppIDs []string `json:"app_ids,omitempty"`
-	Issues []Issue  `json:"issues"`
+	// WebCredentials are the apps listed in the "webcredentials" section, which share
+	// passwords and passkeys with the site.
+	WebCredentials []string `json:"webcredentials,omitempty"`
+	Issues         []Issue  `json:"issues"`
 
 	rules []appRules // see MatchLink
 
@@ -65,6 +72,12 @@ func (r *Result) HasErrors() bool {
 		}
 	}
 	return false
+}
+
+// FileIssues returns the issues of loading the file, without those of its "applinks"
+// section. The file can be used for other services when none of them is an error.
+func (r *Result) FileIssues() []Issue {
+	return slices.DeleteFunc(slices.Clone(r.Issues), func(i Issue) bool { return i.applinks })
 }
 
 func (r *Result) firstError() string {
@@ -117,10 +130,14 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 	if result.Valid || result.StatusCode == 0 || result.StatusCode == http.StatusOK && result.RedirectedTo == "" {
 		return result, nil
 	}
+	// The file was read, it only has nothing for universal links.
+	if !slices.ContainsFunc(result.FileIssues(), func(i Issue) bool { return i.Level == "error" }) {
+		return result, nil
+	}
 	// Apple also accepts a file at the old location when there is none at the main one, or
 	// when that redirects to something else, such as a page (wikipedia.org does it). A
 	// broken file there is not reported: many sites answer any path with an HTML page.
-	if old := check(oldPath); old.Valid {
+	if old := check(oldPath); old.Valid || len(old.WebCredentials) > 0 {
 		old.Issues = append(old.Issues, Issue{
 			Level: "warning",
 			Message: fmt.Sprintf("AASA is served only at the old location %s, move it to %s. The problem there: %s",
@@ -244,6 +261,29 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		return
 	}
 
+	res.WebCredentials = webCredentials(aasaContent)
+
+	loaded := len(res.Issues)
+	validateAASAApplinks(aasaContent, res)
+	for i := loaded; i < len(res.Issues); i++ {
+		res.Issues[i].applinks = true
+	}
+}
+
+// webCredentials returns the app IDs in the "webcredentials" section, if it has any.
+func webCredentials(aasaContent map[string]interface{}) []string {
+	section, _ := aasaContent["webcredentials"].(map[string]interface{})
+	apps, _ := section["apps"].([]interface{})
+	var appIDs []string
+	for _, app := range apps {
+		if id, ok := app.(string); ok {
+			appIDs = append(appIDs, id)
+		}
+	}
+	return appIDs
+}
+
+func validateAASAApplinks(aasaContent map[string]interface{}, res *Result) {
 	applinksRaw, ok := aasaContent["applinks"]
 	if !ok {
 		res.Issues = append(res.Issues, Issue{

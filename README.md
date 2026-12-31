@@ -121,6 +121,8 @@ linkctl debug --project ./MyApp.xcodeproj
 
 It cannot know which links you use, so check the important ones as described below.
 
+Domains with the `webcredentials:` prefix, which share passwords and passkeys with the app, are checked too: their AASA file must list the app in `webcredentials.apps`.
+
 ### Debug a Link
 
 Run the checks of `check-app` and `validate` together, then check that the AASA file lists your app and that its rules (`components` or `paths`) let the link open it:

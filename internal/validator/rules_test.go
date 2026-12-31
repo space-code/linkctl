@@ -233,3 +233,27 @@ func TestRulesFor(t *testing.T) {
 		t.Errorf("rules for an app that is not listed: %+v", got)
 	}
 }
+
+func TestAppRuleSet_Equal(t *testing.T) {
+	rules := func(applinks string) *validator.AppRuleSet {
+		set := validate(t, applinks).RulesFor(testAppID)
+		return &set
+	}
+	entry := func(rest string) string { return `{"details": [{"appID": "` + testAppID + `", ` + rest + `}]}` }
+	base := rules(entry(`"components": [{"/": "/a", "comment": "x"}, {"/": "/$(v)", "exclude": true}]`))
+	for name, tt := range map[string]struct {
+		other string
+		want  bool
+	}{
+		"comment":  {entry(`"components": [{"/": "/a"}, {"exclude": true, "/": "/$(v)"}]`), true},
+		"paths":    {entry(`"paths": ["/a", "NOT /$(v)"]`), true},
+		"order":    {entry(`"components": [{"/": "/$(v)", "exclude": true}, {"/": "/a"}]`), false},
+		"default":  {entry(`"defaults": {"caseSensitive": false}, "components": [{"/": "/a"}, {"/": "/$(v)", "exclude": true}]`), false},
+		"variable": {`{"substitutionVariables": {"v": ["b"]}, ` + entry(`"paths": ["/a", "NOT /$(v)"]`)[1:], false},
+		"unused":   {`{"substitutionVariables": {"w": ["b"]}, ` + entry(`"paths": ["/a", "NOT /$(v)"]`)[1:], true},
+	} {
+		if got := base.Equal(rules(tt.other)); got != tt.want {
+			t.Errorf("%s: equal = %v, want %v", name, got, tt.want)
+		}
+	}
+}
