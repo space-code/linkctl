@@ -106,7 +106,7 @@ commit_preprocessors = [
 # The numbers set the order of the groups and are removed from the output.
 commit_parsers = [
   { message = "^[a-z]+\\(deps.*\\)", skip = true },
-  { message = "^chore\\(changelog\\)", skip = true },
+  { message = "^chore\\((changelog|release)\\)", skip = true },
   { message = "^feat", group = "<!-- 0 -->Features" },
   { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
   { message = "^perf", group = "<!-- 2 -->Performance" },
@@ -118,3 +118,8 @@ commit_parsers = [
 tag_pattern = "^v[0-9]"
 ignore_tags = "-" # pre-releases such as v1.0.0-rc.1: their changes go to the next release
 sort_commits = "newest"
+
+[bump] # the next version when a release is started without one
+initial_tag = "v0.1.0"
+features_always_bump_minor = true
+breaking_always_bump_major = false # 1.0.0 is chosen by hand

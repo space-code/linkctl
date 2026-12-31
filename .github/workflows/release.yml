@@ -1,12 +1,22 @@
 name: release
 
+# Started with "Run workflow" on the Actions page, which also creates the tag, or by
+# pushing a tag.
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, such as v1.2.0 or v1.2.0-rc.1. Empty: the next one, chosen from the commits'
+        type: string
   push:
     tags: ['v*']
 
 permissions:
   contents: write
   pull-requests: read
+
+concurrency:
+  group: release
 
 env:
   GO_VERSION: '1.26.x'
@@ -33,15 +43,63 @@ jobs:
         with:
           install_args: git-cliff
 
+      - name: Choose the version
+        env:
+          INPUT: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+            exit
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases are made from main, not from $GITHUB_REF_NAME"
+            exit 1
+          fi
+          version=${INPUT:-$(git-cliff --bumped-version)}
+          version=v${version#v}
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$version' is not a version such as v1.2.0 or v1.2.0-rc.1"
+            exit 1
+          fi
+          if git rev-parse --quiet --verify "refs/tags/$version" > /dev/null; then
+            echo "::error::$version is already released"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Version: $version" >> "$GITHUB_STEP_SUMMARY"
+
+      # Only local for now: nothing is published when the tests or the build fail.
+      - name: Commit the changelog and create the tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          if [[ "$VERSION" != *-* ]]; then
+            git-cliff --tag "$VERSION" --output CHANGELOG.md
+            sed -E "s/(LINKCTL_VERSION: )v[0-9.]+/\1$VERSION/" README.md > "$RUNNER_TEMP/README.md"
+            cp "$RUNNER_TEMP/README.md" README.md
+            git add CHANGELOG.md README.md
+            git diff --cached --quiet || git commit -m "chore(release): $VERSION"
+          fi
+          git tag "$VERSION"
+
       - name: Run all tests
         run: make test
 
       - name: Build binaries
-        run: make release VERSION="$GITHUB_REF_NAME"
+        run: make release VERSION="$VERSION"
 
       - name: Create checksums
         working-directory: dist
         run: shasum -a 256 linkctl-* > checksums.txt
+
+      # Fails without publishing anything when main has moved since the start.
+      - name: Push the changelog and the tag
+        if: github.event_name == 'workflow_dispatch'
+        run: git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
 
       - name: Create GitHub release
         env:
@@ -50,17 +108,17 @@ jobs:
         run: |
           # Changes since the last stable release. "git-cliff --current" would count from the
           # last pre-release instead.
-          previous=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          git-cliff --tag "$GITHUB_REF_NAME" --strip all --output "$RUNNER_TEMP/full-notes.md" \
+          previous=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "$VERSION^" 2>/dev/null || true)
+          git-cliff --tag "$VERSION" --strip all --output "$RUNNER_TEMP/full-notes.md" \
             ${previous:+"$previous..HEAD"}
           # The title of the release has the version already.
           sed '/^## \[/d' "$RUNNER_TEMP/full-notes.md" > "$RUNNER_TEMP/notes.md"
 
           prerelease=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           # ${a[@]+...}: bash 3.2 on macOS treats an empty array as unset under set -u.
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$VERSION" dist/* \
             --verify-tag \
-            --title "$GITHUB_REF_NAME" \
+            --title "$VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             ${prerelease[@]+"${prerelease[@]}"}
