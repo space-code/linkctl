@@ -14,12 +14,12 @@ Android App Links are not supported yet.
 
 ## Features
 
-🔍 **Project Scan** - Lists every deep link pattern an Xcode project registers  
-📱 **App Configuration Check** - Checks that a project is configured to handle a given link  
-🌐 **Server Validation** - Checks the `apple-app-site-association` (AASA) file on the server  
-🚀 **Simulator Control** - Opens links in a booted iOS simulator and clears its universal links cache  
-🤖 **Scriptable** - JSON output and exit codes for scripts and CI  
-💻 **Cross-Platform** - Project and server checks also run on Linux and Windows  
+- **Project Scan** - Lists every deep link pattern an Xcode project registers
+- **App Configuration Check** - Checks that a project is configured to handle a given link
+- **Server Validation** - Checks the `apple-app-site-association` (AASA) file on the server
+- **Simulator Control** - Opens links in a booted iOS simulator and clears its universal links cache
+- **Scriptable** - JSON output and exit codes for scripts and CI
+- **Cross-Platform** - Project and server checks also run on Linux and Windows
 
 ## Table of Contents
 
@@ -103,15 +103,11 @@ linkctl scan ./MyApp.xcodeproj
 ```
 
 ```
- 🎯 TARGETS
-
   MyApp
   ├── Associated Domains:  applinks:example.com
   ├── URL Schemes:         myapp
   ├── Entitlements:        MyApp.entitlements
   └── Info.plist:          Info.plist
-
- 🔗 REGISTERED LINK PATTERNS
 
   Universal Link    https://example.com/**                     → MyApp
   Custom Scheme     myapp://**                                 → MyApp
