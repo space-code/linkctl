@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/space-code/linkctl/internal/models"
@@ -68,20 +69,35 @@ var (
 	// "://" counts only before the path: "example.com/?u=https://x.com" has no scheme.
 	schemeSeparator = regexp.MustCompile(`^[^/?#]*://`)
 	schemePrefix    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
-	hostWithPort    = regexp.MustCompile(`^[^:/?#]+:\d+([/?#]|$)`)
+	hostWithPort    = regexp.MustCompile(`^(?:localhost|[^:/?#]*\.[^:/?#]*):(\d+)(?:[/?#]|$)`)
 )
 
 // WithScheme trims rawLink and prepends https:// when it has no scheme. A link
 // that has one is returned otherwise untouched. "example.com:8080" is a host with
-// a port, not a link with the scheme "example.com".
+// a port, not a link with the scheme "example.com", but "tel:5551234" is a link.
 func WithScheme(rawLink string) string {
 	rawLink = strings.TrimSpace(rawLink)
 	hasScheme := schemeSeparator.MatchString(rawLink) ||
-		schemePrefix.MatchString(rawLink) && !hostWithPort.MatchString(rawLink)
+		schemePrefix.MatchString(rawLink) && !startsWithHostPort(rawLink)
 	if rawLink == "" || hasScheme {
 		return rawLink
 	}
 	return "https://" + rawLink
+}
+
+func startsWithHostPort(s string) bool {
+	m := hostWithPort.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	_, err := strconv.ParseUint(m[1], 10, 16)
+	return err == nil
+}
+
+// HasCustomScheme reports whether link starts with a scheme other than http(s).
+func HasCustomScheme(link string) bool {
+	scheme := strings.ToLower(strings.TrimSuffix(schemePrefix.FindString(link), ":"))
+	return scheme != "" && classify(scheme) == models.LinkTypeCustomScheme
 }
 
 // classify assigns a LinkType from the scheme alone.

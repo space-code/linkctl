@@ -48,7 +48,7 @@ func CheckToolsAvailable() map[string]bool {
 	return available
 }
 
-// BootedDevices returns the booted simulators sorted by name.
+// BootedDevices returns the booted iOS simulators sorted by name.
 func BootedDevices(run Runner) ([]Device, error) {
 	out, err := run("simctl", "list", "devices", "booted", "--json")
 	if errors.Is(err, exec.ErrNotFound) {
@@ -64,7 +64,12 @@ func BootedDevices(run Runner) ([]Device, error) {
 	}
 
 	var booted []Device
-	for _, runtimeDevices := range payload.Devices {
+	for runtime, runtimeDevices := range payload.Devices {
+		// Keys look like "com.apple.CoreSimulator.SimRuntime.iOS-27-2". Skip watchOS,
+		// tvOS and visionOS.
+		if !strings.Contains(runtime, ".SimRuntime.iOS-") {
+			continue
+		}
 		for _, d := range runtimeDevices {
 			if strings.EqualFold(d.State, "Booted") && d.IsAvailable {
 				booted = append(booted, d)

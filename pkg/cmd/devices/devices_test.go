@@ -26,7 +26,7 @@ func newFactory(t *testing.T) (*cmdutil.Factory, *bytes.Buffer) {
 }
 
 func oneBooted(...string) ([]byte, error) {
-	return []byte(`{"devices":{"iOS":[{"udid":"AAA","name":"iPhone 17","state":"Booted","isAvailable":true}]}}`), nil
+	return []byte(`{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"udid":"AAA","name":"iPhone 17","state":"Booted","isAvailable":true}]}}`), nil
 }
 
 func TestDevicesCmd_LookupFailure(t *testing.T) {

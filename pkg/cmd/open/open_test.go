@@ -24,6 +24,7 @@ const (
 // fakeXcrun lists the given devices and records openurl calls as "udid link".
 type fakeXcrun struct {
 	devices []string
+	watches []string
 	listErr error
 	openErr error
 	opened  []string
@@ -34,7 +35,10 @@ func (x *fakeXcrun) run(args ...string) ([]byte, error) {
 		x.opened = append(x.opened, args[2]+" "+args[3])
 		return nil, x.openErr
 	}
-	return []byte(fmt.Sprintf(`{"devices":{"iOS":[%s]}}`, strings.Join(x.devices, ","))), x.listErr
+	return []byte(fmt.Sprintf(
+		`{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[%s],"com.apple.CoreSimulator.SimRuntime.watchOS-27-0":[%s]}}`,
+		strings.Join(x.devices, ","), strings.Join(x.watches, ","),
+	)), x.listErr
 }
 
 func execute(x *fakeXcrun, args ...string) (*bytes.Buffer, error) {
@@ -56,6 +60,10 @@ func TestOpen(t *testing.T) {
 		{name: "only device", devices: []string{iPhone}, args: []string{"myapp://profile"}, wantOpened: "AAA myapp://profile"},
 		{name: "link is passed untouched", devices: []string{iPhone}, args: []string{"myapp:///Profile?A=b%20c"}, wantOpened: "AAA myapp:///Profile?A=b%20c"},
 		{name: "host case is kept", devices: []string{iPhone}, args: []string{"myapp://Profile"}, wantOpened: "AAA myapp://Profile"},
+		{name: "not a valid Go URL: port", devices: []string{iPhone}, args: []string{"myapp://room:lobby"}, wantOpened: "AAA myapp://room:lobby"},
+		{name: "not a valid Go URL: escape", devices: []string{iPhone}, args: []string{"myapp://profile/100%"}, wantOpened: "AAA myapp://profile/100%"},
+		{name: "scheme and digits", devices: []string{iPhone}, args: []string{"tel:5551234"}, wantOpened: "AAA tel:5551234"},
+		{name: "invalid https link", devices: []string{iPhone}, args: []string{"https://example.com:x"}, wantErr: "invalid link"},
 		{name: "missing scheme", devices: []string{iPhone}, args: []string{"example.com/a"}, wantOpened: "AAA https://example.com/a"},
 		{name: "device by name", devices: []string{iPhone, iPad}, args: []string{"myapp://x", "--device", "ipad air"}, wantOpened: "BBB myapp://x"},
 		{name: "device by udid", devices: []string{iPhone, iPhoneOldOS}, args: []string{"myapp://x", "-d", "ccc"}, wantOpened: "CCC myapp://x"},
@@ -88,6 +96,20 @@ func TestOpen(t *testing.T) {
 				t.Errorf("opened %q, want %q", got, tt.wantOpened)
 			}
 		})
+	}
+}
+
+func TestOpen_IgnoresWatchSimulators(t *testing.T) {
+	watch := `{"udid":"WWW","name":"Apple Watch","state":"Booted","isAvailable":true}`
+
+	x := &fakeXcrun{devices: []string{iPhone}, watches: []string{watch}}
+	if _, err := execute(x, "myapp://x"); err != nil || len(x.opened) != 1 || x.opened[0] != "AAA myapp://x" {
+		t.Errorf("opened %v, error: %v", x.opened, err)
+	}
+
+	x = &fakeXcrun{watches: []string{watch}}
+	if _, err := execute(x, "myapp://x"); err == nil || !strings.Contains(err.Error(), "no booted iOS simulators") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 

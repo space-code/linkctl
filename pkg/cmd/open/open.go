@@ -95,8 +95,14 @@ func run(f *cmdutil.Factory, xcrun simulator.Runner, rawLink string, opts *optio
 // Links with a scheme are passed through untouched, because the app under test
 // must receive exactly what the user typed (DeepLink.Raw has a lowercase host).
 func normalizeLink(raw string) (string, error) {
-	if _, err := parser.Parse(raw); err != nil {
+	link := parser.WithScheme(raw)
+	if parser.HasCustomScheme(link) {
+		// Apps accept links that are not valid URLs for Go, such as
+		// "myapp://room:lobby". The simulator has the final say.
+		return link, nil
+	}
+	if _, err := parser.Parse(link); err != nil {
 		return "", err
 	}
-	return parser.WithScheme(raw), nil
+	return link, nil
 }
