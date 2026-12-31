@@ -17,6 +17,9 @@ import (
 
 const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
 
+// CDNHost serves the copies of AASA files that devices use.
+const CDNHost = "app-site-association.cdn-apple.com"
+
 var appIDRegex = regexp.MustCompile(`^[A-Z0-9]{10}\.[a-zA-Z0-9_.-]+$`)
 
 // IsAppID reports whether id has the form "<Prefix>.<BundleID>" of a signed app.
@@ -81,14 +84,6 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 		Valid:  true,
 	}
 
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
 	// iOS fetches the file over HTTPS only, whatever the scheme of the link is. The
 	// port of an http link belongs to another service.
 	host := parsedURL.Host
@@ -96,10 +91,31 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 		host = strings.TrimSuffix(host, ":"+parsedURL.Port())
 	}
 	aasaURL := url.URL{Scheme: "https", Host: host, Path: "/.well-known/apple-app-site-association"}
-	checkAASA(client, aasaURL.String(), result)
+	checkAASA(newClient(transport), aasaURL.String(), result)
 
 	result.Valid = !result.HasErrors()
 	return result, nil
+}
+
+// CheckCDN checks the copy of the AASA file of host on Apple's CDN, where devices load
+// the file from since iOS 14. StatusCode is 404 when the CDN has no copy and 0 when there
+// was no response. A nil transport means http.DefaultTransport.
+func CheckCDN(host string, transport http.RoundTripper) *Result {
+	cdnURL := url.URL{Scheme: "https", Host: CDNHost, Path: "/a/v1/" + host}
+	result := &Result{URL: cdnURL.String(), Domain: host}
+	checkAASA(newClient(transport), result.URL, result)
+	result.Valid = !result.HasErrors()
+	return result
+}
+
+func newClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func checkAASA(client *http.Client, targetURL string, res *Result) {
@@ -114,6 +130,7 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		return
 	}
 	defer resp.Body.Close()
+	res.StatusCode = resp.StatusCode
 
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		res.Issues = append(res.Issues, Issue{
@@ -124,10 +141,11 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("AASA HTTP status %d (expected 200)", resp.StatusCode),
-		})
+		message := fmt.Sprintf("AASA HTTP status %d (expected 200)", resp.StatusCode)
+		if reason := resp.Header.Get("Apple-Failure-Reason"); reason != "" { // set by Apple's CDN
+			message += ": " + reason
+		}
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: message})
 		return
 	}
 

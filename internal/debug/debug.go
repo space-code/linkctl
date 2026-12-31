@@ -23,6 +23,8 @@ type Report struct {
 	// Servers has a result for every host the targets load AASA from, usually one. It is
 	// empty for custom schemes, which have no server side.
 	Servers []*validator.Result `json:"servers,omitempty"`
+	// CDN has the copies of these files on Apple's CDN, which devices use.
+	CDN []*validator.Result `json:"cdn,omitempty"`
 	// Match compares the app with the server.
 	Match []models.ValidationResult `json:"match,omitempty"`
 	OK    bool                      `json:"ok"`
@@ -62,64 +64,161 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 		return fmt.Errorf("invalid link: %w", err)
 	}
 
-	servers := map[string]*validator.Result{}
-	validate := func(host string) (*validator.Result, error) {
-		if server, ok := servers[host]; ok {
-			return server, nil
-		}
+	server := cached(&r.Servers, func(host string) (*validator.Result, error) {
 		u := *linkURL
 		u.Scheme, u.Host = "https", host
-		server, err := validator.ValidateDeepLink(u.String(), transport)
-		if err != nil {
-			return nil, err
-		}
-		servers[host] = server
-		r.Servers = append(r.Servers, server)
-		return server, nil
-	}
+		return validator.ValidateDeepLink(u.String(), transport)
+	})
+	cdn := cached(&r.CDN, func(host string) (*validator.Result, error) {
+		return validator.CheckCDN(host, transport), nil
+	})
 
-	linkHost := appcheck.AASAHosts(models.XcodeTarget{}, link.Host)[0]
 	if len(r.App.CheckedTargets) == 0 { // reported by the app checks
-		_, err := validate(linkHost)
+		_, err := server(appcheck.AASAHosts(models.XcodeTarget{}, link.Host)[0])
 		return err
 	}
 
 	for _, target := range r.App.CheckedTargets {
-		var results []models.ValidationResult
-		ok := true
-		for _, host := range appcheck.AASAHosts(target, link.Host) {
-			server, err := validate(host)
+		origin, err := evaluate(target, link, linkURL, "", server)
+		if err != nil {
+			return err
+		}
+		results := origin.results
+		if appcheck.UsesCDN(target, link.Host) {
+			devices, err := evaluate(target, link, linkURL, "Apple CDN", cdn)
 			if err != nil {
 				return err
 			}
-			if host != linkHost {
-				results = append(results, models.ValidationResult{
-					Check:   "AASA Host",
-					Status:  models.StatusInfo,
-					Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
-				})
-			}
-			compared, decided := matchServer(target, server, host, linkURL)
-			if decided {
-				// The files before this one do not affect the link, whatever is wrong with them.
-				supersede(results, host)
-				ok = true
-			}
-			results = append(results, compared...)
-			ok = ok && server.Valid && !slices.ContainsFunc(compared, func(c models.ValidationResult) bool {
-				return c.Status == models.StatusFail
-			})
-			if decided {
-				break
+			if result := compareWithCDN(origin, devices); result != nil {
+				results = append(results, *result)
 			}
 		}
+
 		for _, result := range results {
 			result.Check = fmt.Sprintf("[%s] %s", target.Name, result.Check)
 			r.Match = append(r.Match, result)
 		}
-		r.OK = r.OK && ok
+		r.OK = r.OK && origin.ok
 	}
 	return nil
+}
+
+// source returns the result of checking the AASA file of a host.
+type source func(host string) (*validator.Result, error)
+
+// cached makes check run once per host and collects its results in all.
+func cached(all *[]*validator.Result, check source) source {
+	seen := map[string]*validator.Result{}
+	return func(host string) (*validator.Result, error) {
+		if result, ok := seen[host]; ok {
+			return result, nil
+		}
+		result, err := check(host)
+		if err != nil {
+			return nil, err
+		}
+		seen[host] = result
+		*all = append(*all, result)
+		return result, nil
+	}
+}
+
+// verdict tells what AASA files from one source mean for a target and a link.
+type verdict struct {
+	results []models.ValidationResult
+	files   []*validator.Result // in the order iOS tries them
+	ok      bool                // nothing failed, including the checks of the files
+	opens   bool                // the rules let the link open the app
+}
+
+// evaluate compares target and link with the AASA files from source. The files are
+// called by their hosts in messages, unless name is set.
+func evaluate(target models.XcodeTarget, link *models.DeepLink, linkURL *url.URL, name string, load source) (verdict, error) {
+	linkHost := appcheck.AASAHosts(models.XcodeTarget{}, link.Host)[0]
+	v := verdict{ok: true}
+	for _, host := range appcheck.AASAHosts(target, link.Host) {
+		file, err := load(host)
+		if err != nil {
+			return verdict{}, err
+		}
+		v.files = append(v.files, file)
+		if host != linkHost {
+			v.results = append(v.results, models.ValidationResult{
+				Check:   "AASA Host",
+				Status:  models.StatusInfo,
+				Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
+			})
+		}
+
+		shown := name
+		if shown == "" {
+			shown = host
+		}
+		compared, decided := matchServer(target, file, shown, linkURL)
+		if decided {
+			// The files before this one do not affect the link, whatever is wrong with them.
+			supersede(v.results, host)
+			v.ok = true
+		}
+		v.results = append(v.results, compared...)
+		failed := slices.ContainsFunc(compared, func(c models.ValidationResult) bool {
+			return c.Status == models.StatusFail
+		})
+		v.ok = v.ok && file.Valid && !failed
+		if decided {
+			v.opens = !failed
+			break
+		}
+	}
+	return v, nil
+}
+
+// compareWithCDN reports whether the copies of the AASA files on Apple's CDN give the
+// same result as the files on the server. It returns nil when there is nothing to add.
+func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
+	result := &models.ValidationResult{Check: "Apple CDN"}
+	for _, file := range cdn.files {
+		if file.StatusCode != http.StatusOK && file.StatusCode != http.StatusNotFound {
+			result.Status = models.StatusSkip
+			result.Message = "Not compared, Apple CDN did not return a file or an answer that there is none"
+			result.Detail = file.Issues[0].Message
+			return result
+		}
+	}
+
+	switch {
+	case origin.opens && cdn.opens:
+		result.Status = models.StatusPass
+		result.Message = "Devices load AASA from Apple CDN, it gives the same result"
+	case origin.opens:
+		result.Status = models.StatusWarning
+		result.Message = "Devices load AASA from Apple CDN, where the link does not open the app yet"
+		result.Detail = cdnProblem(cdn) + ". Apple updates its copy within 24 hours"
+	case cdn.opens:
+		result.Status = models.StatusWarning
+		result.Message = "Devices load AASA from Apple CDN, where the link still opens the app"
+		result.Detail = "This stops when Apple updates its copy, within 24 hours"
+	default:
+		return nil // the problem is already reported for the server
+	}
+	return result
+}
+
+// cdnProblem explains why the link does not open the app with the files on the CDN.
+func cdnProblem(cdn verdict) string {
+	for _, r := range slices.Backward(cdn.results) {
+		if r.Status == models.StatusFail {
+			return r.Message
+		}
+	}
+	for _, file := range cdn.files {
+		for _, issue := range file.Issues {
+			if issue.Level == "error" {
+				return fmt.Sprintf("There is no usable copy for %s: %s", file.Domain, issue.Message)
+			}
+		}
+	}
+	return "The app is not listed there"
 }
 
 // matchServer compares target and link with the AASA file on host. It also reports

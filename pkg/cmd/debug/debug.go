@@ -32,6 +32,9 @@ func newCmdDebug(f *cmdutil.Factory, transport http.RoundTripper) *cobra.Command
 		Long: `Runs the checks of check-app and validate for a deep link, then checks that the
 apple-app-site-association file on the server lists the app and that its rules ('components' or 'paths') let the link open the app.
 
+Devices load that file from Apple's CDN, so its copy there is compared too. A copy that
+is out of date is a warning, because Apple updates it within 24 hours.
+
 Custom schemes have no server side, so only the app is checked for them.
 
 Exits with code 0 when no check fails (warnings are allowed), 1 otherwise.`,

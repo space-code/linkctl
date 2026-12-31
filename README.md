@@ -110,6 +110,8 @@ This finds problems that neither side shows on its own:
         ↳ The link opens in the browser. The first matching rule wins, put a rule that allows the link before this one
 ```
 
+Devices load the AASA file from Apple's CDN, not from your server. `debug` also checks the copy there and warns when an older version changes the result.
+
 Custom schemes have no server side, so only the app is checked for them.
 
 ### Scan a Project
@@ -248,7 +250,7 @@ These checks cover the configuration that lets a link open the app. To check whi
 
 - Without `--target`, `check-app` and `debug` check the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
 - `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it, use `debug` for that.
-- `validate` and `debug` request the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version.
+- `validate` requests the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version. `debug` checks both and warns when the results differ.
 - `open` reports that the simulator accepted the link, not which app opened it.
 - `cache-reset` clears the simulator's cache only. Apple's CDN may still serve an older AASA file afterwards.
 

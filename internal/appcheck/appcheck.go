@@ -571,6 +571,23 @@ func AASAHosts(target models.XcodeTarget, host string) []string {
 	return hosts
 }
 
+// UsesCDN reports whether iOS loads the AASA files for target and a link to host from
+// Apple's CDN. Entries with "?mode=developer" or "?mode=managed" load them directly.
+func UsesCDN(target models.XcodeTarget, host string) bool {
+	hostname, _ := splitHostPort(host)
+	covered := false
+	for _, d := range target.AssociatedDomains {
+		if matched, _ := domainMatchesHost([]string{d}, hostname, "applinks"); !matched {
+			continue
+		}
+		if !strings.Contains(d, "?mode=") {
+			return true
+		}
+		covered = true
+	}
+	return !covered
+}
+
 // applinksWithPort returns an "applinks:host:port" entry without its port, or false
 // for any other entry.
 func applinksWithPort(domain string) (string, bool) {

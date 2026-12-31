@@ -9,6 +9,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/parser"
+	"github.com/space-code/linkctl/internal/validator"
 )
 
 const fixture = "../../cmd/testdata/ios" // com.example.myapp, applinks:example.com, myapp://
@@ -32,13 +33,32 @@ func serve(appIDs map[string]string) roundTripper {
 	}
 }
 
+// mirrorCDN answers requests to Apple's CDN with the file that transport has for the host.
+func mirrorCDN(transport http.RoundTripper) roundTripper {
+	return func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == validator.CDNHost {
+			r = r.Clone(r.Context())
+			r.URL.Host = strings.TrimPrefix(r.URL.Path, "/a/v1/")
+			r.URL.Path = "/.well-known/apple-app-site-association"
+		}
+		return transport.RoundTrip(r)
+	}
+}
+
+// withoutCDN leaves out the results about Apple's CDN, which have their own tests.
+func withoutCDN(results []models.ValidationResult) []models.ValidationResult {
+	return slices.DeleteFunc(slices.Clone(results), func(r models.ValidationResult) bool {
+		return strings.HasSuffix(r.Check, "Apple CDN")
+	})
+}
+
 func runDebug(t *testing.T, rawLink, project string, transport http.RoundTripper) *Report {
 	t.Helper()
 	link, err := parser.Parse(rawLink)
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := Run(link, Options{Project: project, Configuration: "Release"}, transport)
+	report, err := Run(link, Options{Project: project, Configuration: "Release"}, mirrorCDN(transport))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +68,7 @@ func runDebug(t *testing.T, rawLink, project string, transport http.RoundTripper
 // statuses returns "<check>=<status>" for every result.
 func statuses(results []models.ValidationResult) []string {
 	var out []string
-	for _, r := range results {
+	for _, r := range withoutCDN(results) {
 		out = append(out, r.Check+"="+string(r.Status))
 	}
 	return out
@@ -127,7 +147,7 @@ func TestCheckServers_PerTargetHost(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			report := &Report{App: &models.AppCheckReport{Link: link, CheckedTargets: targets}}
-			if err := report.checkServers(serve(map[string]string{"shop.example.com": tt.shop, "example.com": tt.base})); err != nil {
+			if err := report.checkServers(mirrorCDN(serve(map[string]string{"shop.example.com": tt.shop, "example.com": tt.base}))); err != nil {
 				t.Fatal(err)
 			}
 			if len(report.Servers) != 2 {
@@ -204,7 +224,8 @@ func TestRun_LinkPath(t *testing.T) {
 					Request:    r,
 				}, nil
 			}))
-			got := report.Match[len(report.Match)-1]
+			match := withoutCDN(report.Match)
+			got := match[len(match)-1]
 			if report.OK != tt.ok || got.Check != "[MyApp] Link Path" || got.Status != tt.status || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
 				t.Errorf("ok = %v, got %+v, want ok = %v, %s with %q", report.OK, got, tt.ok, tt.status, tt.text)
 			}
@@ -254,7 +275,7 @@ func TestCheckServers_FallsBackToWildcard(t *testing.T) {
 			})
 
 			report := &Report{App: &models.AppCheckReport{Link: link, CheckedTargets: []models.XcodeTarget{target}}, OK: true}
-			if err := report.checkServers(transport); err != nil {
+			if err := report.checkServers(mirrorCDN(transport)); err != nil {
 				t.Fatal(err)
 			}
 			want := make([]string, len(tt.want))
@@ -263,6 +284,69 @@ func TestCheckServers_FallsBackToWildcard(t *testing.T) {
 			}
 			if got := statuses(report.Match); report.OK != tt.ok || !slices.Equal(got, want) {
 				t.Errorf("ok = %v, match = %v, want ok = %v, %v", report.OK, got, tt.ok, want)
+			}
+		})
+	}
+}
+
+func TestRun_AppleCDN(t *testing.T) {
+	file := func(rules string) string {
+		return `{"applinks": {"details": [{"appID": "ABCDE12345.com.example.myapp", ` + rules + `}]}}`
+	}
+	allows, blocks := file(`"paths": ["*"]`), file(`"paths": ["NOT *"]`)
+	otherApp := `{"applinks": {"details": [{"appID": "ABCDE12345.com.example.other", "paths": ["*"]}]}}`
+
+	tests := []struct {
+		name, server, cdn string // AASA files, "" for 404
+		cdnStatus         int
+		ok                bool
+		want              models.Status // "" for no result about the CDN
+		text              string
+	}{
+		{"same file", allows, allows, 200, true, models.StatusPass, "the same result"},
+		{"another file, same result", allows, file(`"paths": ["/a"]`), 200, true, models.StatusPass, "the same result"},
+		{"old rules", allows, blocks, 200, true, models.StatusWarning, "does not open the app yet '/a' is excluded by the rule NOT *"},
+		{"old file without the app", allows, otherApp, 200, true, models.StatusWarning, "'com.example.myapp' is not listed in AASA on Apple CDN"},
+		{"no copy", allows, "", 404, true, models.StatusWarning, "no usable copy for example.com: AASA HTTP status 404 (expected 200): SWCERR00101"},
+		{"broken copy", allows, "<html>", 200, true, models.StatusWarning, "AASA is not valid JSON"},
+		{"CDN is down", allows, "", 503, true, models.StatusSkip, "HTTP status 503"},
+		{"no response", allows, "", 0, true, models.StatusSkip, "Failed to fetch AASA"},
+		{"old copy still works", blocks, allows, 200, false, models.StatusWarning, "still opens the app"},
+		{"broken in both", blocks, blocks, 200, false, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			link, err := parser.Parse("https://example.com/a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := Run(link, Options{Project: fixture, Configuration: "Release"}, roundTripper(func(r *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, tt.server
+				header := http.Header{"Content-Type": {"application/json"}}
+				if r.URL.Host == validator.CDNHost {
+					if r.URL.Path != "/a/v1/example.com" {
+						t.Errorf("unexpected CDN path: %s", r.URL.Path)
+					}
+					if status, body = tt.cdnStatus, tt.cdn; status == 0 {
+						return nil, http.ErrHandlerTimeout
+					}
+					if status == http.StatusNotFound {
+						header.Set("Apple-Failure-Reason", "SWCERR00101 Bad HTTP Response: 404 Not Found")
+					}
+				}
+				return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var got models.ValidationResult
+			if last := report.Match[len(report.Match)-1]; last.Check == "[MyApp] Apple CDN" {
+				got = last
+			}
+			if report.OK != tt.ok || got.Status != tt.want || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
+				t.Errorf("ok = %v, got %+v, want ok = %v, %q with %q", report.OK, got, tt.ok, tt.want, tt.text)
 			}
 		})
 	}
