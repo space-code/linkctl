@@ -14,8 +14,8 @@ import (
 	"github.com/space-code/linkctl/internal/validator"
 )
 
-// maxListedApps limits the number of app IDs in a message, some AASA files have dozens.
-const maxListedApps = 5
+// maxListed limits the number of app IDs or rules in a message, some AASA files have dozens.
+const maxListed = 5
 
 // Report is the output of `linkctl debug`.
 type Report struct {
@@ -90,7 +90,6 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 		return err
 	}
 
-	compared := false
 	for _, target := range r.App.CheckedTargets {
 		host := appcheck.AASAHost(target, link.Host)
 		server, err := validate(host)
@@ -104,42 +103,88 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 				Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
 			})
 		}
-		result := matchApp(target, host, server.AppIDs)
+		result, appIDs := matchApp(target, host, server.AppIDs)
 		result.Check = fmt.Sprintf("[%s] App ID", target.Name)
 		r.Match = append(r.Match, result)
-		compared = compared || result.Status == models.StatusPass || result.Status == models.StatusWarning
-	}
 
-	if compared { // otherwise the link cannot open the app whatever its path is
-		path := linkURL.EscapedPath()
-		if path == "" {
-			path = "/"
+		if len(appIDs) > 0 { // otherwise no rules apply to the app
+			result = matchPath(server, host, appIDs, linkURL)
+			result.Check = fmt.Sprintf("[%s] Link Path", target.Name)
+			r.Match = append(r.Match, result)
 		}
-		r.Match = append(r.Match, models.ValidationResult{
-			Check:   "Link Path",
-			Status:  models.StatusSkip,
-			Message: fmt.Sprintf("'%s' was not compared with the rules in AASA", path),
-			Detail:  "Make sure that 'components' or 'paths' of the app allow it, otherwise the link opens in the browser",
-		})
 	}
 	return nil
 }
 
+// matchPath checks that the rules in the AASA file on host let link open the app. The
+// app may be listed under several IDs when its team is unknown, one of them is enough.
+func matchPath(server *validator.Result, host string, appIDs []string, link *url.URL) models.ValidationResult {
+	appID := appIDs[0]
+	match := server.MatchLink(appID, link)
+	for _, id := range appIDs[1:] {
+		if m := server.MatchLink(id, link); match.Outcome != validator.Allowed && m.Outcome == validator.Allowed {
+			appID, match = id, m
+		}
+	}
+
+	shown := (&url.URL{Path: link.Path, RawPath: link.RawPath, RawQuery: link.RawQuery, Fragment: link.Fragment, RawFragment: link.RawFragment}).String()
+	if link.Path == "" {
+		shown = "/" + shown
+	}
+
+	switch match.Outcome {
+	case validator.Allowed:
+		return models.ValidationResult{
+			Status:  models.StatusPass,
+			Message: fmt.Sprintf("'%s' is allowed by the rule %s", shown, match.Rule),
+		}
+	case validator.Excluded:
+		return models.ValidationResult{
+			Status:  models.StatusFail,
+			Message: fmt.Sprintf("'%s' is excluded by the rule %s", shown, match.Rule),
+			Detail:  "The link opens in the browser. The first matching rule wins, put a rule that allows the link before this one",
+		}
+	case validator.Unclear:
+		return models.ValidationResult{
+			Status:  models.StatusWarning,
+			Message: fmt.Sprintf("Apple's documentation is unclear on whether '%s' matches the rule %s", shown, match.Rule),
+			Detail:  "Add a rule for this exact path, or test the link on a device",
+		}
+	case validator.NoRules:
+		return models.ValidationResult{
+			Status:  models.StatusWarning,
+			Message: fmt.Sprintf("AASA on %s has no 'components' or 'paths' for '%s'", host, appID),
+			Detail:  "Add the rules to say which links open the app",
+		}
+	default:
+		detail := "The link opens in the browser. There are no valid rules for the app"
+		if len(match.Rules) > 0 {
+			detail = "The link opens in the browser. The rules for the app: " + summarize(match.Rules)
+		}
+		return models.ValidationResult{
+			Status:  models.StatusFail,
+			Message: fmt.Sprintf("No rule in AASA on %s allows '%s'", host, shown),
+			Detail:  detail,
+		}
+	}
+}
+
 // matchApp checks that the AASA file on host, which lists appIDs, lists the target.
-func matchApp(target models.XcodeTarget, host string, appIDs []string) models.ValidationResult {
+// It also returns the IDs that stand for the target.
+func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.ValidationResult, []string) {
 	aasa := "AASA on " + host
 	if len(appIDs) == 0 {
 		return models.ValidationResult{
 			Status:  models.StatusSkip,
 			Message: "Not compared, no app IDs were read from " + aasa,
-		}
+		}, nil
 	}
 	if !resolved(target.BundleID) {
 		return models.ValidationResult{
 			Status:  models.StatusWarning,
 			Message: fmt.Sprintf("Cannot compare with %s, the bundle ID of the target is unknown", aasa),
 			Detail:  "Check PRODUCT_BUNDLE_IDENTIFIER in build settings",
-		}
+		}, nil
 	}
 
 	// App IDs with the bundle ID of the target. No signed app has a malformed one, such
@@ -168,31 +213,31 @@ func matchApp(target models.XcodeTarget, host string, appIDs []string) models.Va
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("%s lists '%s', which is not a valid app ID", aasa, malformed[0]),
 			Detail:  fmt.Sprintf("Change it to '%s', a team ID has 10 uppercase letters and digits", want),
-		}
+		}, nil
 	case len(listed) == 0:
 		return models.ValidationResult{
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("'%s' is not listed in %s", target.BundleID, aasa),
 			Detail:  fmt.Sprintf("Add '%s' to 'applinks.details', it lists only: %s", want, summarize(appIDs)),
-		}
+		}, nil
 	case slices.Contains(listed, want):
 		return models.ValidationResult{
 			Status:  models.StatusPass,
 			Message: fmt.Sprintf("'%s' is listed in %s", want, aasa),
-		}
+		}, []string{want}
 	case !teamKnown:
 		return models.ValidationResult{
 			Status:  models.StatusPass,
 			Message: fmt.Sprintf("'%s' is listed in %s", listed[0], aasa),
 			Detail:  "The team was not compared, DEVELOPMENT_TEAM is not set to a team ID in build settings",
-		}
+		}, listed
 	default:
 		// Not a failure: the prefix of older apps differs from the team ID.
 		return models.ValidationResult{
 			Status:  models.StatusWarning,
 			Message: fmt.Sprintf("%s lists '%s', but the team of the target is '%s'", aasa, listed[0], target.TeamID),
 			Detail:  "This works only if the app has an older App ID prefix, see 'application-identifier' in its signed entitlements",
-		}
+		}, listed
 	}
 }
 
@@ -201,9 +246,9 @@ func resolved(value string) bool {
 	return value != "" && !strings.Contains(value, "$")
 }
 
-func summarize(appIDs []string) string {
-	if len(appIDs) <= maxListedApps {
-		return strings.Join(appIDs, ", ")
+func summarize(items []string) string {
+	if len(items) <= maxListed {
+		return strings.Join(items, ", ")
 	}
-	return fmt.Sprintf("%s and %d more", strings.Join(appIDs[:maxListedApps], ", "), len(appIDs)-maxListedApps)
+	return fmt.Sprintf("%s and %d more", strings.Join(items[:maxListed], ", "), len(items)-maxListed)
 }

@@ -38,7 +38,10 @@ type Result struct {
 	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
 	AppIDs []string `json:"app_ids,omitempty"`
 	Issues []Issue  `json:"issues"`
-	Valid  bool     `json:"valid"`
+
+	rules []appRules // see MatchLink
+
+	Valid bool `json:"valid"`
 }
 
 func (r *Result) HasErrors() bool {
@@ -227,10 +230,11 @@ func validateAASAApplinksDetails(applinks map[string]interface{}, res *Result) {
 
 	for i, entry := range detailsList {
 		validateAASAEntry(entry, i, res)
+		res.rules = append(res.rules, parseRules(applinks, entry, i, res))
 	}
 }
 
-func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
+func entryAppIDs(entry map[string]interface{}) []string {
 	var appIDs []string
 	if appIDStr, ok := entry["appID"].(string); ok {
 		appIDs = append(appIDs, appIDStr)
@@ -243,6 +247,11 @@ func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
 		}
 	}
 
+	return appIDs
+}
+
+func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
+	appIDs := entryAppIDs(entry)
 	res.AppIDs = append(res.AppIDs, appIDs...)
 
 	if len(appIDs) == 0 {

@@ -1,0 +1,334 @@
+package validator
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The matching follows Apple's documentation of applinks.Details.Components,
+// applinks.Defaults and applinks.SubstitutionVariables, and "What's New in Universal
+// Links" from WWDC 2019 (query items, "paths" next to "components") and WWDC 2020.
+
+// Outcome tells whether the rules of an AASA file let a link open an app.
+type Outcome int
+
+const (
+	NotMatched Outcome = iota // no rule covers the link
+	Allowed
+	Excluded // by a rule with "exclude", or "NOT" in "paths"
+	// Unclear means that only a rule like "/a/*" covers the link "/a". The description
+	// of wildcards rules it out, but Apple's TN3155 shows such a link as a matching one.
+	Unclear
+	// NoRules means that the entries of the app have neither "components" nor "paths".
+	NoRules
+)
+
+// LinkMatch is the result of comparing a link with the rules for an app.
+type LinkMatch struct {
+	Outcome Outcome
+	Rule    string   // the rule that decided the outcome, as written in the file
+	Rules   []string // all rules for the app
+}
+
+type appRules struct {
+	appIDs  []string
+	defined bool // the entry has "components" or "paths"
+	rules   []rule
+}
+
+type rule struct {
+	source         string
+	path, fragment string
+	query          string            // pattern for the whole query, unless queryItems is set
+	queryItems     map[string]string // name → pattern
+	exclude        bool
+	caseSensitive  bool
+	percentEncoded bool
+	variables      map[string][]string
+}
+
+// MatchLink checks link against the rules that the AASA file has for appID. As in iOS,
+// rules are tried in the order of the file and the first matching one wins.
+func (r *Result) MatchLink(appID string, link *url.URL) LinkMatch {
+	var rules []rule
+	defined := false
+	for _, app := range r.rules {
+		if slices.Contains(app.appIDs, appID) {
+			defined = defined || app.defined
+			rules = append(rules, app.rules...)
+		}
+	}
+	if !defined {
+		return LinkMatch{Outcome: NoRules}
+	}
+
+	match := firstMatch(rules, link, false)
+	if lenient := firstMatch(rules, link, true); lenient.Outcome != match.Outcome {
+		match = LinkMatch{Outcome: Unclear, Rule: lenient.Rule}
+	}
+	for _, rule := range rules {
+		match.Rules = append(match.Rules, rule.source)
+	}
+	return match
+}
+
+// firstMatch applies rules to link. When lenient is set, "/a/*" also matches "/a".
+func firstMatch(rules []rule, link *url.URL, lenient bool) LinkMatch {
+	for _, r := range rules {
+		if !r.matches(link, lenient) {
+			continue
+		}
+		if r.exclude {
+			return LinkMatch{Outcome: Excluded, Rule: r.source}
+		}
+		return LinkMatch{Outcome: Allowed, Rule: r.source}
+	}
+	return LinkMatch{Outcome: NotMatched}
+}
+
+func (r *rule) matches(link *url.URL, lenient bool) bool {
+	path := link.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	pathMatches := r.matchText(r.path, path)
+	if !pathMatches && lenient && strings.HasSuffix(r.path, "/*") {
+		pathMatches = r.matchText(strings.TrimSuffix(r.path, "/*"), path)
+	}
+	return pathMatches && r.matchText(r.fragment, link.EscapedFragment()) && r.matchQuery(link.RawQuery)
+}
+
+func (r *rule) matchQuery(rawQuery string) bool {
+	if r.queryItems == nil {
+		return r.matchText(r.query, rawQuery)
+	}
+
+	values := map[string][]string{}
+	for item := range strings.SplitSeq(rawQuery, "&") {
+		name, value, _ := strings.Cut(item, "=")
+		if !r.percentEncoded {
+			name = decode(name)
+		}
+		values[name] = append(values[name], value)
+	}
+	for name, pattern := range r.queryItems {
+		candidates := values[name]
+		if len(candidates) == 0 {
+			candidates = []string{""} // an absent item is equal to an empty one
+		}
+		// When a name is repeated, every value has to match.
+		for _, value := range candidates {
+			if !r.matchText(pattern, value) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var variable = regexp.MustCompile(`\$\([^$()]+\)`)
+
+// matchText matches a percent-encoded component of a URL with a pattern: "*" stands for
+// any characters, "?" for one character, and "$(name)" for any value of a variable.
+func (r *rule) matchText(pattern, encoded string) bool {
+	if pattern == "*" {
+		return true
+	}
+
+	var expr strings.Builder
+	expr.WriteString(`(?s`)
+	if !r.caseSensitive {
+		expr.WriteString(`i`)
+	}
+	expr.WriteString(`)\A`)
+	last := 0
+	for _, loc := range variable.FindAllStringIndex(pattern, -1) {
+		values, ok := r.variables[pattern[loc[0]+2:loc[1]-1]]
+		if !ok {
+			continue // an unknown variable stays literal text
+		}
+		expr.WriteString(wildcards(pattern[last:loc[0]]))
+		alternatives := make([]string, len(values))
+		for i, v := range values {
+			alternatives[i] = wildcards(v)
+		}
+		if len(values) == 0 {
+			return false
+		}
+		expr.WriteString(`(?:` + strings.Join(alternatives, `|`) + `)`)
+		last = loc[1]
+	}
+	expr.WriteString(wildcards(pattern[last:]))
+	expr.WriteString(`\z`)
+
+	// The text is quoted, so this can fail only for a pattern of an absurd size.
+	re, err := regexp.Compile(expr.String())
+	if err != nil {
+		return false
+	}
+	if !r.percentEncoded {
+		encoded = decode(encoded)
+	}
+	return re.MatchString(encoded)
+}
+
+func wildcards(text string) string {
+	return strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(text))
+}
+
+func decode(s string) string {
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	return s
+}
+
+// parseRules reads the rules of an entry in "details". Malformed rules are reported to
+// res and left out.
+func parseRules(applinks, entry map[string]any, index int, res *Result) appRules {
+	app := appRules{appIDs: entryAppIDs(entry)}
+	variables := parseVariables(applinks["substitutionVariables"])
+
+	// The more specific defaults win.
+	defaults := map[string]any{}
+	for _, level := range []map[string]any{applinks, entry} {
+		if d, ok := level["defaults"].(map[string]any); ok {
+			maps.Copy(defaults, d)
+		}
+	}
+
+	add := func(kind string, position int, source string, values map[string]any) {
+		merged := maps.Clone(defaults)
+		maps.Copy(merged, values)
+		r, err := parseRule(merged)
+		if err != nil {
+			res.Issues = append(res.Issues, Issue{
+				Level:   "warning",
+				Message: fmt.Sprintf("Rule #%d in '%s' of AASA details entry #%d is not valid: %v", position, kind, index, err),
+			})
+			return
+		}
+		r.source, r.variables = source, variables
+		app.rules = append(app.rules, r)
+	}
+	notAnObject := map[string]any{"/": nil}
+
+	// iOS 13 and later ignore "paths" when there are "components".
+	if raw, ok := entry["components"]; ok {
+		app.defined = true
+		components, _ := raw.([]any)
+		for i, c := range components {
+			values, ok := c.(map[string]any)
+			if !ok {
+				values = notAnObject
+			}
+			add("components", i, componentSource(values), values)
+		}
+	} else if raw, ok := entry["paths"]; ok {
+		app.defined = true
+		paths, _ := raw.([]any)
+		for i, p := range paths {
+			path, ok := p.(string)
+			if !ok {
+				add("paths", i, "", notAnObject)
+				continue
+			}
+			pattern, exclude := strings.CutPrefix(path, "NOT ")
+			add("paths", i, path, map[string]any{"/": strings.TrimSpace(pattern), "exclude": exclude})
+		}
+	}
+	return app
+}
+
+func parseRule(values map[string]any) (rule, error) {
+	r := rule{path: "*", query: "*", fragment: "*", caseSensitive: true, percentEncoded: true}
+
+	for key, dst := range map[string]*string{"/": &r.path, "#": &r.fragment} {
+		if raw, ok := values[key]; ok {
+			if *dst, ok = raw.(string); !ok {
+				return rule{}, fmt.Errorf("'%s' must be a string", key)
+			}
+		}
+	}
+	for key, dst := range map[string]*bool{
+		"exclude": &r.exclude, "caseSensitive": &r.caseSensitive, "percentEncoded": &r.percentEncoded,
+	} {
+		if raw, ok := values[key]; ok {
+			if *dst, ok = raw.(bool); !ok {
+				return rule{}, fmt.Errorf("'%s' must be true or false", key)
+			}
+		}
+	}
+
+	switch query := values["?"].(type) {
+	case nil:
+		if _, ok := values["?"]; ok {
+			return rule{}, fmt.Errorf("'?' must be a string or an object")
+		}
+	case string:
+		r.query = query
+	case map[string]any:
+		r.queryItems = make(map[string]string, len(query))
+		for name, raw := range query {
+			pattern, ok := raw.(string)
+			if !ok {
+				return rule{}, fmt.Errorf("'%s' in '?' must be a string", name)
+			}
+			r.queryItems[name] = pattern
+		}
+	default:
+		return rule{}, fmt.Errorf("'?' must be a string or an object")
+	}
+	return r, nil
+}
+
+// componentSource renders a component on one line without its comment.
+func componentSource(component map[string]any) string {
+	c := maps.Clone(component)
+	delete(c, "comment")
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(c); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out.String())
+}
+
+const (
+	lower  = "abcdefghijklmnopqrstuvwxyz"
+	upper  = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	digits = "0123456789"
+)
+
+func parseVariables(raw any) map[string][]string {
+	chars := func(s string) []string { return strings.Split(s, "") }
+	variables := map[string][]string{
+		"alpha":  chars(lower + upper),
+		"upper":  chars(upper),
+		"lower":  chars(lower),
+		"alnum":  chars(lower + upper + digits),
+		"digit":  chars(digits),
+		"xdigit": chars(digits + "abcdefABCDEF"),
+		"region": isoRegions,
+		"lang":   isoLanguages,
+	}
+	custom, _ := raw.(map[string]any)
+	for name, list := range custom {
+		items, _ := list.([]any)
+		values := make([]string, 0, len(items))
+		for _, item := range items {
+			if s, ok := item.(string); ok {
+				values = append(values, s)
+			}
+		}
+		variables[name] = values
+	}
+	return variables
+}

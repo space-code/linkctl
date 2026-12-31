@@ -62,13 +62,13 @@ func TestRun(t *testing.T) {
 		ok                          bool
 		match                       []string
 	}{
-		{"everything matches", "https://example.com/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
-		{"port is not used for AASA", "https://example.com:8443/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
+		{"everything matches", "https://example.com/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "[MyApp] Link Path=PASS"}},
+		{"port is not used for AASA", "https://example.com:8443/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "[MyApp] Link Path=PASS"}},
 		{"AASA only on the port", "https://example.com:8443/a", "example.com:8443", listed, false, []string{"[MyApp] App ID=SKIP"}},
 		{"another app on the server", "https://example.com/a", "example.com", other, false, []string{"[MyApp] App ID=FAIL"}},
 		{"placeholder team on the server", "https://example.com/a", "example.com", "TEAMID.com.example.myapp", false, []string{"[MyApp] App ID=FAIL"}},
 		{"no AASA", "https://example.com/a", "elsewhere.com", listed, false, []string{"[MyApp] App ID=SKIP"}},
-		{"domain missing in the app", "https://other.com/a", "other.com", listed, false, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
+		{"domain missing in the app", "https://other.com/a", "other.com", listed, false, []string{"[MyApp] App ID=PASS", "[MyApp] Link Path=PASS"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,9 +114,9 @@ func TestCheckServers_PerTargetHost(t *testing.T) {
 		want             []string
 	}{
 		{"each file lists its app", "ABCDE12345.com.example.app", "ABCDE12345.com.example.app.dev", []string{
-			"[Exact] App ID=PASS",
-			"[Wildcard] AASA Host=INFO", "[Wildcard] App ID=PASS",
-			"[Wildcard2] AASA Host=INFO", "[Wildcard2] App ID=PASS", "Link Path=SKIP",
+			"[Exact] App ID=PASS", "[Exact] Link Path=PASS",
+			"[Wildcard] AASA Host=INFO", "[Wildcard] App ID=PASS", "[Wildcard] Link Path=PASS",
+			"[Wildcard2] AASA Host=INFO", "[Wildcard2] App ID=PASS", "[Wildcard2] Link Path=PASS",
 		}},
 		{"files are swapped", "ABCDE12345.com.example.app.dev", "ABCDE12345.com.example.app", []string{
 			"[Exact] App ID=FAIL",
@@ -165,9 +165,48 @@ func TestMatchApp(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", tt.appIDs)
+			got, _ := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", tt.appIDs)
 			if got.Status != tt.want || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
 				t.Errorf("got %+v, want %s with %q", got, tt.want, tt.text)
+			}
+		})
+	}
+}
+
+func TestRun_LinkPath(t *testing.T) {
+	const appID = "ABCDE12345.com.example.myapp"
+	entry := func(id, rules string) string { return `{"appID": "` + id + `", ` + rules + `}` }
+
+	tests := []struct {
+		name, link, details string
+		ok                  bool
+		status              models.Status
+		text                string
+	}{
+		{"allowed", "https://example.com/buy/1?a=b#c", entry(appID, `"components": [{"/": "/buy/*"}]`), true, models.StatusPass, `'/buy/1?a=b#c' is allowed by the rule {"/":"/buy/*"}`},
+		{"not covered", "https://example.com/profile", entry(appID, `"components": [{"/": "/buy/*"}]`), false, models.StatusFail, `The rules for the app: {"/":"/buy/*"}`},
+		{"excluded", "https://example.com/a", entry(appID, `"paths": ["NOT /a", "*"]`), false, models.StatusFail, "'/a' is excluded by the rule NOT /a"},
+		{"no path", "https://example.com", entry(appID, `"paths": ["/"]`), true, models.StatusPass, "'/' is allowed"},
+		{"no path but a query", "https://example.com?a=b", entry(appID, `"paths": ["/"]`), true, models.StatusPass, "'/?a=b' is allowed"},
+		{"empty rules", "https://example.com/a", entry(appID, `"paths": []`), false, models.StatusFail, "no valid rules"},
+		{"unclear", "https://example.com/buy", entry(appID, `"paths": ["/buy/*"]`), true, models.StatusWarning, "documentation is unclear"},
+		{"no rules", "https://example.com/a", `{"appID": "` + appID + `"}`, true, models.StatusWarning, "has no 'components' or 'paths'"},
+		{"another prefix allows", "https://example.com/a", entry("ZZZZZ12345.com.example.myapp", `"paths": ["/b"]`) + "," + entry(appID, `"paths": ["/a"]`), true, models.StatusPass, "'/a' is allowed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			report := runDebug(t, tt.link, fixture, roundTripper(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"applinks": {"details": [` + tt.details + `]}}`)),
+					Request:    r,
+				}, nil
+			}))
+			got := report.Match[len(report.Match)-1]
+			if report.OK != tt.ok || got.Check != "[MyApp] Link Path" || got.Status != tt.status || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
+				t.Errorf("ok = %v, got %+v, want ok = %v, %s with %q", report.OK, got, tt.ok, tt.status, tt.text)
 			}
 		})
 	}
