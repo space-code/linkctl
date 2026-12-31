@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+<!-- git-cliff: end of header -->
 ## [Unreleased]
 
 ### Features
@@ -47,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Contributed by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#15](https://github.com/space-code/linkctl/pull/15).
 
 ### Miscellaneous Tasks
+- Generate the changelog
+  - Contributed by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#61](https://github.com/space-code/linkctl/pull/61).
 - Add configuration for renovate
   - Contributed by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#7](https://github.com/space-code/linkctl/pull/7).
 - Configure Renovate
