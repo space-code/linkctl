@@ -206,10 +206,12 @@ func TestAASAHost(t *testing.T) {
 		{"shop.example.com:8443", []string{"applinks:*.example.com"}, "example.com"},
 		{"shop.example.com", []string{"applinks:*.example.com", "applinks:shop.example.com"}, "shop.example.com"},
 		{"shop.example.com", []string{"webcredentials:*.example.com"}, "shop.example.com"},
-		{"other.com:8443", []string{"applinks:*.example.com"}, "other.com:8443"},
+		{"example.com:8443", []string{"applinks:example.com"}, "example.com"},
+		{"other.com:8443", []string{"applinks:*.example.com"}, "other.com"},
+		{"[::1]:8443", nil, "[::1]"},
 	}
 	for _, tt := range tests {
-		if got := AASAHost([]models.XcodeTarget{app("MyApp", tt.domains, nil)}, tt.host); got != tt.want {
+		if got := AASAHost(app("MyApp", tt.domains, nil), tt.host); got != tt.want {
 			t.Errorf("AASAHost(%v, %q) = %q, want %q", tt.domains, tt.host, got, tt.want)
 		}
 	}

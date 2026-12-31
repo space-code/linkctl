@@ -3,8 +3,7 @@ package debug
 import (
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,11 +17,12 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// serve answers requests to host with an AASA file listing appID, and others with 404.
-func serve(host, appID string) roundTripper {
+// serve answers requests with an AASA file listing the app ID of the requested host, and
+// with 404 for other hosts.
+func serve(appIDs map[string]string) roundTripper {
 	return func(r *http.Request) (*http.Response, error) {
 		res := &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}
-		if r.URL.Host == host {
+		if appID, ok := appIDs[r.URL.Host]; ok {
 			res.StatusCode = http.StatusOK
 			res.Header.Set("Content-Type", "application/json")
 			res.Body = io.NopCloser(strings.NewReader(
@@ -45,28 +45,40 @@ func runDebug(t *testing.T, rawLink, project string, transport http.RoundTripper
 	return report
 }
 
+// statuses returns "<check>=<status>" for every result.
+func statuses(results []models.ValidationResult) []string {
+	var out []string
+	for _, r := range results {
+		out = append(out, r.Check+"="+string(r.Status))
+	}
+	return out
+}
+
 func TestRun(t *testing.T) {
 	const listed, other = "ABCDE12345.com.example.myapp", "ABCDE12345.com.example.other"
 
 	tests := []struct {
 		name, link, servedBy, appID string
 		ok                          bool
-		match                       models.Status
+		match                       []string
 	}{
-		{"everything matches", "https://example.com/a", "example.com", listed, true, models.StatusPass},
-		{"another app on the server", "https://example.com/a", "example.com", other, false, models.StatusFail},
-		{"no AASA", "https://example.com/a", "elsewhere.com", listed, false, models.StatusSkip},
-		{"domain missing in the app", "https://other.com/a", "other.com", listed, false, models.StatusPass},
+		{"everything matches", "https://example.com/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
+		{"port is not used for AASA", "https://example.com:8443/a", "example.com", listed, true, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
+		{"AASA only on the port", "https://example.com:8443/a", "example.com:8443", listed, false, []string{"[MyApp] App ID=SKIP"}},
+		{"another app on the server", "https://example.com/a", "example.com", other, false, []string{"[MyApp] App ID=FAIL"}},
+		{"placeholder team on the server", "https://example.com/a", "example.com", "TEAMID.com.example.myapp", false, []string{"[MyApp] App ID=FAIL"}},
+		{"no AASA", "https://example.com/a", "elsewhere.com", listed, false, []string{"[MyApp] App ID=SKIP"}},
+		{"domain missing in the app", "https://other.com/a", "other.com", listed, false, []string{"[MyApp] App ID=PASS", "Link Path=SKIP"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			report := runDebug(t, tt.link, fixture, serve(tt.servedBy, tt.appID))
+			report := runDebug(t, tt.link, fixture, serve(map[string]string{tt.servedBy: tt.appID}))
 			if report.OK != tt.ok {
-				t.Errorf("ok = %v, want %v, server: %+v", report.OK, tt.ok, report.Server)
+				t.Errorf("ok = %v, want %v, server: %+v", report.OK, tt.ok, report.Servers[0])
 			}
-			if len(report.Match) != 1 || report.Match[0].Status != tt.match {
-				t.Errorf("match = %+v, want a single %s", report.Match, tt.match)
+			if got := statuses(report.Match); !slices.Equal(got, tt.match) {
+				t.Errorf("match = %v, want %v", got, tt.match)
 			}
 		})
 	}
@@ -77,29 +89,54 @@ func TestRun_CustomSchemeSkipsServer(t *testing.T) {
 		t.Errorf("unexpected request to %s", r.URL)
 		return nil, http.ErrServerClosed
 	}))
-	if !report.OK || report.Server != nil || report.Match != nil {
+	if !report.OK || report.Servers != nil || report.Match != nil {
 		t.Errorf("unexpected report: %+v", report)
 	}
 }
 
-func TestRun_WildcardDomainUsesBaseHost(t *testing.T) {
-	project := t.TempDir()
-	if err := os.CopyFS(project, os.DirFS(fixture)); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(project, "MyApp.entitlements")
-	data, err := os.ReadFile(path)
+// Targets that cover a host differently load AASA from different hosts.
+func TestCheckServers_PerTargetHost(t *testing.T) {
+	link, err := parser.Parse("https://shop.example.com/a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = []byte(strings.ReplaceAll(string(data), "applinks:example.com", "applinks:*.example.com"))
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
+	target := func(name, bundleID, domain string) models.XcodeTarget {
+		return models.XcodeTarget{Name: name, BundleID: bundleID, AssociatedDomains: []string{domain}}
+	}
+	targets := []models.XcodeTarget{
+		target("Exact", "com.example.app", "applinks:shop.example.com"),
+		target("Wildcard", "com.example.app.dev", "applinks:*.example.com"),
+		target("Wildcard2", "com.example.app.dev", "applinks:*.example.com"),
 	}
 
-	report := runDebug(t, "https://shop.example.com/a", project, serve("example.com", "ABCDE12345.com.example.myapp"))
-	if !report.OK || report.Server.Domain != "example.com" {
-		t.Errorf("ok = %v, server: %+v, app: %+v", report.OK, report.Server, report.App.Checks)
+	tests := []struct {
+		name, shop, base string
+		want             []string
+	}{
+		{"each file lists its app", "ABCDE12345.com.example.app", "ABCDE12345.com.example.app.dev", []string{
+			"[Exact] App ID=PASS",
+			"[Wildcard] AASA Host=INFO", "[Wildcard] App ID=PASS",
+			"[Wildcard2] AASA Host=INFO", "[Wildcard2] App ID=PASS", "Link Path=SKIP",
+		}},
+		{"files are swapped", "ABCDE12345.com.example.app.dev", "ABCDE12345.com.example.app", []string{
+			"[Exact] App ID=FAIL",
+			"[Wildcard] AASA Host=INFO", "[Wildcard] App ID=FAIL",
+			"[Wildcard2] AASA Host=INFO", "[Wildcard2] App ID=FAIL",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := &Report{App: &models.AppCheckReport{Link: link, CheckedTargets: targets}}
+			if err := report.checkServers(serve(map[string]string{"shop.example.com": tt.shop, "example.com": tt.base})); err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Servers) != 2 {
+				t.Errorf("expected every host to be checked once, got %d results", len(report.Servers))
+			}
+			if got := statuses(report.Match); !slices.Equal(got, tt.want) {
+				t.Errorf("match = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -117,13 +154,18 @@ func TestMatchApp(t *testing.T) {
 		{"unresolved team", bundle, "$(TEAM)", []string{"ZZZZZ12345." + bundle}, models.StatusPass, "team was not compared"},
 		{"not listed", bundle, "ABCDE12345", []string{"ABCDE12345.com.example.app.debug"}, models.StatusFail, "Add 'ABCDE12345.com.example.app'"},
 		{"not listed, unknown team", bundle, "", []string{"A.b"}, models.StatusFail, "Add '<TeamID>.com.example.app'"},
+		{"placeholder team", bundle, "ABCDE12345", []string{"TEAMID." + bundle}, models.StatusFail, "Change it to 'ABCDE12345.com.example.app'"},
+		{"empty prefix", bundle, "", []string{"." + bundle}, models.StatusFail, "not a valid app ID"},
+		{"placeholder next to a valid ID", bundle, "", []string{"TEAMID." + bundle, "ABCDE12345." + bundle}, models.StatusPass, "'ABCDE12345.com.example.app' is listed"},
+		{"placeholder team in the project", bundle, "TEAMID", []string{"ABCDE12345." + bundle}, models.StatusPass, "team was not compared"},
+		{"no app IDs", bundle, "ABCDE12345", nil, models.StatusSkip, "no app IDs were read from AASA on example.com"},
 		{"long list", bundle, "", []string{"A.1", "A.2", "A.3", "A.4", "A.5", "A.6", "A.7"}, models.StatusFail, "A.5 and 2 more"},
 		{"unknown bundle ID", "", "ABCDE12345", []string{"ABCDE12345."}, models.StatusWarning, "bundle ID of the target is unknown"},
 		{"unresolved bundle ID", "$(ID).app", "ABCDE12345", []string{"A.b"}, models.StatusWarning, "bundle ID of the target is unknown"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, tt.appIDs)
+			got := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", tt.appIDs)
 			if got.Status != tt.want || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
 				t.Errorf("got %+v, want %s with %q", got, tt.want, tt.text)
 			}

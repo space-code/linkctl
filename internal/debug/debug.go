@@ -20,8 +20,9 @@ const maxListedApps = 5
 // Report is the output of `linkctl debug`.
 type Report struct {
 	App *models.AppCheckReport `json:"app"`
-	// Server is nil for custom schemes, which have no server side.
-	Server *validator.Result `json:"server,omitempty"`
+	// Servers has a result for every host the targets load AASA from, usually one. It is
+	// empty for custom schemes, which have no server side.
+	Servers []*validator.Result `json:"servers,omitempty"`
 	// Match compares the app with the server.
 	Match []models.ValidationResult `json:"match,omitempty"`
 	OK    bool                      `json:"ok"`
@@ -46,97 +47,150 @@ func Run(link *models.DeepLink, opts Options, transport http.RoundTripper) (*Rep
 		return report, nil
 	}
 
-	serverURL := link.Raw
-	if host := appcheck.AASAHost(app.CheckedTargets, link.Host); host != link.Host {
-		serverURL = (&url.URL{Scheme: "https", Host: host, Path: link.Path}).String()
-		report.Match = append(report.Match, models.ValidationResult{
-			Check:   "AASA Host",
-			Status:  models.StatusInfo,
-			Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", link.Host, host, host),
-		})
-	}
-
-	report.Server, err = validator.ValidateDeepLink(serverURL, transport)
-	if err != nil {
+	if err := report.checkServers(transport); err != nil {
 		return nil, err
 	}
-
-	report.Match = append(report.Match, matchApps(app.CheckedTargets, report.Server.AppIDs)...)
-	failed := slices.ContainsFunc(report.Match, func(r models.ValidationResult) bool {
-		return r.Status == models.StatusFail
-	})
-	report.OK = report.OK && report.Server.Valid && !failed
-
+	for _, server := range report.Servers {
+		report.OK = report.OK && server.Valid
+	}
+	for _, r := range report.Match {
+		report.OK = report.OK && r.Status != models.StatusFail
+	}
 	return report, nil
 }
 
-// matchApps checks that every target is listed in the AASA file.
-func matchApps(targets []models.XcodeTarget, appIDs []string) []models.ValidationResult {
-	if len(targets) == 0 {
-		return nil // reported by the app checks
-	}
-	if len(appIDs) == 0 {
-		return []models.ValidationResult{{
-			Check:   "App ID",
-			Status:  models.StatusSkip,
-			Message: "Not compared, no app IDs were read from AASA",
-		}}
+// checkServers validates the AASA file of every target and compares the target with it.
+// Targets may use different files, see appcheck.AASAHost.
+func (r *Report) checkServers(transport http.RoundTripper) error {
+	link := r.App.Link
+	linkURL, err := url.Parse(link.Raw)
+	if err != nil {
+		return fmt.Errorf("invalid link: %w", err)
 	}
 
-	results := make([]models.ValidationResult, 0, len(targets))
-	for _, t := range targets {
-		r := matchApp(t, appIDs)
-		r.Check = fmt.Sprintf("[%s] App ID", t.Name)
-		results = append(results, r)
+	servers := map[string]*validator.Result{}
+	validate := func(host string) (*validator.Result, error) {
+		if server, ok := servers[host]; ok {
+			return server, nil
+		}
+		u := *linkURL
+		u.Scheme, u.Host = "https", host
+		server, err := validator.ValidateDeepLink(u.String(), transport)
+		if err != nil {
+			return nil, err
+		}
+		servers[host] = server
+		r.Servers = append(r.Servers, server)
+		return server, nil
 	}
-	return results
+
+	linkHost := appcheck.AASAHost(models.XcodeTarget{}, link.Host)
+	if len(r.App.CheckedTargets) == 0 { // reported by the app checks
+		_, err := validate(linkHost)
+		return err
+	}
+
+	compared := false
+	for _, target := range r.App.CheckedTargets {
+		host := appcheck.AASAHost(target, link.Host)
+		server, err := validate(host)
+		if err != nil {
+			return err
+		}
+		if host != linkHost {
+			r.Match = append(r.Match, models.ValidationResult{
+				Check:   fmt.Sprintf("[%s] AASA Host", target.Name),
+				Status:  models.StatusInfo,
+				Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
+			})
+		}
+		result := matchApp(target, host, server.AppIDs)
+		result.Check = fmt.Sprintf("[%s] App ID", target.Name)
+		r.Match = append(r.Match, result)
+		compared = compared || result.Status == models.StatusPass || result.Status == models.StatusWarning
+	}
+
+	if compared { // otherwise the link cannot open the app whatever its path is
+		path := linkURL.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		r.Match = append(r.Match, models.ValidationResult{
+			Check:   "Link Path",
+			Status:  models.StatusSkip,
+			Message: fmt.Sprintf("'%s' was not compared with the rules in AASA", path),
+			Detail:  "Make sure that 'components' or 'paths' of the app allow it, otherwise the link opens in the browser",
+		})
+	}
+	return nil
 }
 
-func matchApp(target models.XcodeTarget, appIDs []string) models.ValidationResult {
+// matchApp checks that the AASA file on host, which lists appIDs, lists the target.
+func matchApp(target models.XcodeTarget, host string, appIDs []string) models.ValidationResult {
+	aasa := "AASA on " + host
+	if len(appIDs) == 0 {
+		return models.ValidationResult{
+			Status:  models.StatusSkip,
+			Message: "Not compared, no app IDs were read from " + aasa,
+		}
+	}
 	if !resolved(target.BundleID) {
 		return models.ValidationResult{
 			Status:  models.StatusWarning,
-			Message: "Cannot compare with AASA, the bundle ID of the target is unknown",
+			Message: fmt.Sprintf("Cannot compare with %s, the bundle ID of the target is unknown", aasa),
 			Detail:  "Check PRODUCT_BUNDLE_IDENTIFIER in build settings",
 		}
 	}
 
-	var listed []string // app IDs with the bundle ID of the target
+	// App IDs with the bundle ID of the target. No signed app has a malformed one, such
+	// as "TEAMID.com.example.app" from a template.
+	var listed, malformed []string
 	for _, id := range appIDs {
-		if _, bundleID, ok := strings.Cut(id, "."); ok && bundleID == target.BundleID {
+		if _, bundleID, ok := strings.Cut(id, "."); !ok || bundleID != target.BundleID {
+			continue
+		}
+		if validator.IsAppID(id) {
 			listed = append(listed, id)
+		} else {
+			malformed = append(malformed, id)
 		}
 	}
 
-	team := target.TeamID
-	if !resolved(team) {
-		team = "<TeamID>"
+	want := target.TeamID + "." + target.BundleID
+	teamKnown := validator.IsAppID(want)
+	if !teamKnown {
+		want = "<TeamID>." + target.BundleID
 	}
-	want := team + "." + target.BundleID
 
 	switch {
+	case len(listed) == 0 && len(malformed) > 0:
+		return models.ValidationResult{
+			Status:  models.StatusFail,
+			Message: fmt.Sprintf("%s lists '%s', which is not a valid app ID", aasa, malformed[0]),
+			Detail:  fmt.Sprintf("Change it to '%s', a team ID has 10 uppercase letters and digits", want),
+		}
 	case len(listed) == 0:
 		return models.ValidationResult{
 			Status:  models.StatusFail,
-			Message: fmt.Sprintf("'%s' is not listed in AASA", target.BundleID),
+			Message: fmt.Sprintf("'%s' is not listed in %s", target.BundleID, aasa),
 			Detail:  fmt.Sprintf("Add '%s' to 'applinks.details', it lists only: %s", want, summarize(appIDs)),
 		}
 	case slices.Contains(listed, want):
 		return models.ValidationResult{
 			Status:  models.StatusPass,
-			Message: fmt.Sprintf("'%s' is listed in AASA", want),
+			Message: fmt.Sprintf("'%s' is listed in %s", want, aasa),
 		}
-	case !resolved(target.TeamID):
+	case !teamKnown:
 		return models.ValidationResult{
 			Status:  models.StatusPass,
-			Message: fmt.Sprintf("'%s' is listed in AASA", listed[0]),
-			Detail:  "The team was not compared, DEVELOPMENT_TEAM is not set in build settings",
+			Message: fmt.Sprintf("'%s' is listed in %s", listed[0], aasa),
+			Detail:  "The team was not compared, DEVELOPMENT_TEAM is not set to a team ID in build settings",
 		}
 	default:
 		// Not a failure: the prefix of older apps differs from the team ID.
 		return models.ValidationResult{
 			Status:  models.StatusWarning,
-			Message: fmt.Sprintf("AASA lists '%s', but the team of the target is '%s'", listed[0], target.TeamID),
+			Message: fmt.Sprintf("%s lists '%s', but the team of the target is '%s'", aasa, listed[0], target.TeamID),
 			Detail:  "This works only if the app has an older App ID prefix, see 'application-identifier' in its signed entitlements",
 		}
 	}

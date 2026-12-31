@@ -225,10 +225,11 @@ func PrintDebugReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Repo
 	PrintLinkInfo(w, cs, report.App.Link)
 	PrintAppCheckReport(w, cs, report.App)
 
-	if report.Server == nil {
+	if len(report.Servers) == 0 {
 		fmt.Fprintf(w, "  %s  Custom schemes need no server configuration.\n\n", StatusIcon(cs, models.StatusInfo))
-	} else {
-		PrintValidationResult(w, cs, report.Server)
+	}
+	for _, server := range report.Servers {
+		PrintValidationResult(w, cs, server)
 	}
 
 	if len(report.Match) > 0 {

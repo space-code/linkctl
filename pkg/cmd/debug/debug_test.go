@@ -50,7 +50,7 @@ func TestDebugCmd_JSON(t *testing.T) {
 		App struct {
 			Summary struct{ OK bool }
 		}
-		Server struct {
+		Servers []struct {
 			Valid  bool
 			AppIDs []string `json:"app_ids"`
 		}
@@ -60,15 +60,15 @@ func TestDebugCmd_JSON(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
 	}
-	if !got.OK || !got.App.Summary.OK || !got.Server.Valid || len(got.Server.AppIDs) != 1 ||
-		len(got.Match) != 1 || got.Match[0].Status != "PASS" {
+	if !got.OK || !got.App.Summary.OK || len(got.Servers) != 1 || !got.Servers[0].Valid || len(got.Servers[0].AppIDs) != 1 ||
+		len(got.Match) != 2 || got.Match[0].Status != "PASS" || got.Match[1].Status != "SKIP" {
 		t.Errorf("unexpected report: %s", stdout)
 	}
 }
 
 func TestDebugCmd_Text(t *testing.T) {
 	tests := map[string][]string{
-		"https://example.com/a": {"APP CONFIG CHECK", "Validation report", "APP AND SERVER MATCH", "No errors found"},
+		"https://example.com/a": {"APP CONFIG CHECK", "Validation report", "APP AND SERVER MATCH", "'/a' was not compared", "No errors found"},
 		"myapp://profile":       {"APP CONFIG CHECK", "need no server configuration", "No errors found"},
 	}
 	for link, sections := range tests {

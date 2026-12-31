@@ -542,30 +542,29 @@ func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 	return false, ""
 }
 
-// AASAHost returns the host iOS loads the AASA file from for a link to host. It is
-// host itself, unless the targets cover it only by a wildcard: the file for
+// AASAHost returns the host iOS loads the AASA file from for target and a link to
+// host. The port is dropped: associated domains have none, iOS always uses 443. A host
+// covered only by a wildcard uses the base domain: the file for
 // "applinks:*.example.com" is served by example.com.
-func AASAHost(targets []models.XcodeTarget, host string) string {
-	hostname, _ := splitHostPort(host)
-	wildcard := ""
-	for _, t := range targets {
-		for _, d := range t.AssociatedDomains {
-			matched, _ := domainMatchesHost([]string{d}, hostname, "applinks")
-			if !matched {
-				continue
-			}
-			pattern, _, _ := strings.Cut(strings.TrimPrefix(d, "applinks:"), "?")
-			base, isWildcard := strings.CutPrefix(pattern, "*.")
-			if !isWildcard {
-				return host
-			}
-			if wildcard == "" {
-				wildcard = base
-			}
+func AASAHost(target models.XcodeTarget, host string) string {
+	hostname, port := splitHostPort(host)
+	host = strings.TrimSuffix(host, ":"+port)
+	base := ""
+	for _, d := range target.AssociatedDomains {
+		if matched, _ := domainMatchesHost([]string{d}, hostname, "applinks"); !matched {
+			continue
+		}
+		pattern, _, _ := strings.Cut(strings.TrimPrefix(d, "applinks:"), "?")
+		wildcardBase, isWildcard := strings.CutPrefix(pattern, "*.")
+		if !isWildcard {
+			return host
+		}
+		if base == "" {
+			base = wildcardBase
 		}
 	}
-	if wildcard != "" {
-		return wildcard
+	if base != "" {
+		return base
 	}
 	return host
 }

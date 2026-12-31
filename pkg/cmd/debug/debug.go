@@ -32,7 +32,8 @@ func newCmdDebug(f *cmdutil.Factory, transport http.RoundTripper) *cobra.Command
 		Long: `Runs the checks of check-app and validate for a deep link, then checks that the
 apple-app-site-association file on the server lists the app.
 
-Custom schemes have no server side, so only the app is checked for them.
+Whether the rules in that file ('components' or 'paths') match the path of the link
+is not checked. Custom schemes have no server side, so only the app is checked for them.
 
 Exits with code 0 when no check fails (warnings are allowed), 1 otherwise.`,
 		Example: `  linkctl debug https://example.com/profile --project ./MyApp.xcodeproj

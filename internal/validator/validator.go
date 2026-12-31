@@ -19,6 +19,11 @@ const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
 
 var appIDRegex = regexp.MustCompile(`^[A-Z0-9]{10}\.[a-zA-Z0-9_.-]+$`)
 
+// IsAppID reports whether id has the form "<Prefix>.<BundleID>" of a signed app.
+func IsAppID(id string) bool {
+	return appIDRegex.MatchString(id)
+}
+
 type Issue struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
@@ -247,7 +252,7 @@ func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
 		})
 	} else {
 		for _, id := range appIDs {
-			if !appIDRegex.MatchString(id) {
+			if !IsAppID(id) {
 				res.Issues = append(res.Issues, Issue{
 					Level:   "warning",
 					Message: fmt.Sprintf("App ID '%s' in entry #%d does not match standard <TeamID>.<BundleID> pattern", id, index),
