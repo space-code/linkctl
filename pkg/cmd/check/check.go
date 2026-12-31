@@ -71,8 +71,6 @@ func run(f *cmdutil.Factory, rawLink string, opts *options) error {
 	reporter.PrintLinkInfo(w, cs, link)
 	reporter.PrintAppCheckReport(w, cs, report)
 
-	fmt.Println(report.Checks)
-
 	if !report.Summary.OK {
 		os.Exit(1)
 	}
