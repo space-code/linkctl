@@ -112,19 +112,39 @@ func TestCheckIOS_ChecksOnlyAppsByDefault(t *testing.T) {
 
 func TestCheckIOS_Ports(t *testing.T) {
 	tests := []struct {
-		domain, link string
-		ok           bool
+		name, link  string
+		domains     []string
+		fails, warn int
 	}{
-		{"applinks:example.com", "https://example.com:443/x", true},
-		{"applinks:example.com:443", "https://example.com/x", true},
-		{"applinks:example.com:8443", "https://example.com:8443/x", true},
-		{"applinks:example.com:8443", "https://example.com/x", false},
-		{"applinks:*.example.com?mode=developer", "https://a.example.com:443/x", true},
+		{"default port", "https://example.com:443/x", []string{"applinks:example.com"}, 0, 0},
+		{"default http port", "http://example.com:80/x", []string{"applinks:example.com"}, 0, 0},
+		{"wildcard with mode", "https://a.example.com:443/x", []string{"applinks:*.example.com?mode=developer"}, 0, 0},
+		{"other port in the link", "https://example.com:8443/x", []string{"applinks:example.com"}, 0, 1},
+		// "Host Registered" and "Domain Format".
+		{"port in the entry", "https://example.com/x", []string{"applinks:example.com:443"}, 2, 0},
+		{"port in both", "https://example.com:8443/x", []string{"applinks:example.com:8443"}, 2, 1},
+		{"another entry covers the link", "https://example.com/x", []string{"applinks:example.com:8443", "applinks:example.com"}, 0, 1},
 	}
 	for _, tt := range tests {
-		got := resultsWith(t, models.StatusFail, tt.link, "", app("MyApp", []string{tt.domain}, nil))
-		if (len(got) == 0) != tt.ok {
-			t.Errorf("%s with %s: failures = %v, want ok = %v", tt.link, tt.domain, got, tt.ok)
+		t.Run(tt.name, func(t *testing.T) {
+			target := app("MyApp", tt.domains, nil)
+			if got := resultsWith(t, models.StatusFail, tt.link, "", target); len(got) != tt.fails {
+				t.Errorf("failures = %v, want %d", got, tt.fails)
+			}
+			if got := resultsWith(t, models.StatusWarning, tt.link, "", target); len(got) != tt.warn {
+				t.Errorf("warnings = %v, want %d", got, tt.warn)
+			}
+		})
+	}
+}
+
+func TestApplinksWithPort(t *testing.T) {
+	if got, ok := applinksWithPort("applinks:example.com:8080?mode=developer"); !ok || got != "applinks:example.com?mode=developer" {
+		t.Errorf("got %q, %v", got, ok)
+	}
+	for _, d := range []string{"applinks:example.com", "applinks:$(DOMAIN)", "webcredentials:example.com"} {
+		if got, ok := applinksWithPort(d); ok {
+			t.Errorf("applinksWithPort(%q) = %q, want no port", d, got)
 		}
 	}
 }
@@ -137,8 +157,18 @@ func TestCheckIOS_MissingFiles(t *testing.T) {
 	if got, want := resultsWith(t, models.StatusFail, "https://example.com/x", "", target), []string{"[MyApp] Entitlements: Cannot read MyApp.entitlements no such file"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if got := resultsWith(t, models.StatusFail, "myapp://x", "", target); len(got) != 2 || !strings.Contains(got[1], "Cannot read Info.plist") {
+	if got := resultsWith(t, models.StatusFail, "myapp://x", "", target); len(got) != 1 || !strings.Contains(got[0], "Cannot read Info.plist") {
 		t.Errorf("unexpected failures: %v", got)
+	}
+
+	// Custom schemes do not need entitlements.
+	target = app("MyApp", nil, []string{"myapp"})
+	target.EntitlementsPath, target.EntitlementsError = "$(APP_ENTITLEMENTS)", "no such file"
+	if got := resultsWith(t, models.StatusFail, "myapp://x", "", target); len(got) != 0 {
+		t.Errorf("unexpected failures: %v", got)
+	}
+	if got := resultsWith(t, models.StatusWarning, "myapp://x", "", target); len(got) != 1 || !strings.Contains(got[0], "could not resolve") {
+		t.Errorf("unexpected warnings: %v", got)
 	}
 }
 

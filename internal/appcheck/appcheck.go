@@ -92,10 +92,14 @@ func ScanProject(projectPath string) (*models.ProjectScan, error) {
 			if strings.HasPrefix(domain, "applinks:") {
 				host := strings.TrimPrefix(domain, "applinks:")
 				host = strings.SplitN(host, "?", 2)[0]
+				linkType := "Universal Link"
+				if _, ok := applinksWithPort(domain); ok {
+					linkType = "⚠ Bad Format (ports are not allowed)"
+				}
 				scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
 					Pattern:  fmt.Sprintf("https://%s/**", host),
 					Target:   t.Name,
-					LinkType: "Universal Link",
+					LinkType: linkType,
 				})
 			} else if strings.HasPrefix(domain, "https://") || strings.HasPrefix(domain, "http://") {
 				// Malformed entry — full URL instead of "applinks:host".
@@ -245,11 +249,15 @@ func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix str
 			Detail:  detail,
 		})
 	} else if target.EntitlementsError != "" {
+		status := models.StatusWarning // custom schemes work without entitlements
+		if isUniversalLink {
+			status = models.StatusFail
+		}
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Entitlements",
-			Status:  models.StatusFail,
+			Status:  status,
 			Message: fmt.Sprintf("Cannot read %s", target.EntitlementsPath),
-			Detail:  target.EntitlementsError,
+			Detail:  target.EntitlementsError + unresolvedNote([]string{target.EntitlementsPath}),
 		})
 		if isUniversalLink {
 			return results // nothing is known about the domains
@@ -284,9 +292,6 @@ func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix str
 func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, prefix string) []models.ValidationResult {
 	var results []models.ValidationResult
 	host, port := splitHostPort(link.Host)
-	if port == "" {
-		port = "443"
-	}
 
 	if len(target.AssociatedDomains) == 0 {
 		return append(results, models.ValidationResult{
@@ -304,7 +309,8 @@ func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, pr
 	})
 
 	// Does an applinks: entry cover this host?
-	if matched, matchedDomain := domainMatchesHost(target.AssociatedDomains, host, port, "applinks"); matched {
+	matched, matchedDomain := domainMatchesHost(target.AssociatedDomains, host, "applinks")
+	if matched {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Host Registered",
 			Status:  models.StatusPass,
@@ -316,6 +322,32 @@ func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, pr
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("Host '%s' not found in associated domains", host),
 			Detail:  fmt.Sprintf("Add 'applinks:%s' to %s", host, target.EntitlementsPath) + unresolvedNote(target.AssociatedDomains),
+		})
+	}
+
+	// Common mistake: a port, see Apple's TN3155 "Debugging universal links".
+	for _, d := range target.AssociatedDomains {
+		withoutPort, ok := applinksWithPort(d)
+		if !ok {
+			continue
+		}
+		status := models.StatusFail
+		if matched {
+			status = models.StatusWarning // another entry covers the link
+		}
+		results = append(results, models.ValidationResult{
+			Check:   prefix + " Domain Format",
+			Status:  status,
+			Message: fmt.Sprintf("'%s' has no effect, iOS does not allow ports in associated domains", d),
+			Detail:  fmt.Sprintf("Change to '%s'", withoutPort),
+		})
+	}
+	if port != "" && port != "443" && !(link.Scheme == "http" && port == "80") {
+		results = append(results, models.ValidationResult{
+			Check:   prefix + " Link Port",
+			Status:  models.StatusWarning,
+			Message: fmt.Sprintf("Links to port %s may not open the app", port),
+			Detail:  "Associated domains cannot declare a port, test this link on a device",
 		})
 	}
 
@@ -332,7 +364,7 @@ func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, pr
 	}
 
 	// Informational: webcredentials also present for this host.
-	if _, wc := domainMatchesHost(target.AssociatedDomains, host, port, "webcredentials"); wc != "" {
+	if _, wc := domainMatchesHost(target.AssociatedDomains, host, "webcredentials"); wc != "" {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Web Credentials",
 			Status:  models.StatusInfo,
@@ -361,7 +393,7 @@ func checkURLSchemes(target models.XcodeTarget, link *models.DeepLink, prefix st
 			Check:   prefix + " Info.plist",
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("Cannot read %s", target.InfoPlistPath),
-			Detail:  target.InfoPlistError,
+			Detail:  target.InfoPlistError + unresolvedNote([]string{target.InfoPlistPath}),
 		})
 	}
 
@@ -484,10 +516,10 @@ func readDirNames(path string) ([]string, error) {
 
 // domainMatchesHost reports whether host is covered by any entry in domains
 // with the given service prefix ("applinks" or "webcredentials").
-// Handles exact match and wildcard (*.) entries. An entry with a port matches only
-// links to that port.
+// Handles exact match and wildcard (*.) entries. iOS ignores entries with a port,
+// so they never match.
 // Strips ?mode=developer suffixes added by Xcode Managed Capabilities.
-func domainMatchesHost(domains []string, host, port, prefix string) (bool, string) {
+func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 	for _, d := range domains {
 		pfx := prefix + ":"
 		if !strings.HasPrefix(d, pfx) {
@@ -495,11 +527,6 @@ func domainMatchesHost(domains []string, host, port, prefix string) (bool, strin
 		}
 		pattern := strings.TrimPrefix(d, pfx)
 		pattern = strings.SplitN(pattern, "?", 2)[0] // strip ?mode=developer
-
-		pattern, wantPort := splitHostPort(pattern)
-		if wantPort != "" && wantPort != port {
-			continue
-		}
 
 		if pattern == host {
 			return true, d
@@ -512,6 +539,24 @@ func domainMatchesHost(domains []string, host, port, prefix string) (bool, strin
 		}
 	}
 	return false, ""
+}
+
+// applinksWithPort returns an "applinks:host:port" entry without its port, or false
+// for any other entry.
+func applinksWithPort(domain string) (string, bool) {
+	entry, ok := strings.CutPrefix(domain, "applinks:")
+	if !ok {
+		return "", false
+	}
+	host, query, hasQuery := strings.Cut(entry, "?")
+	host, port := splitHostPort(host)
+	if port == "" {
+		return "", false
+	}
+	if hasQuery {
+		host += "?" + query
+	}
+	return "applinks:" + host, true
 }
 
 // splitHostPort splits "host[:port]", defaulting to an empty port.
