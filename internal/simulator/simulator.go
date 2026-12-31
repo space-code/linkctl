@@ -126,3 +126,26 @@ func bulletList(devices []Device) string {
 	}
 	return b.String()
 }
+
+// swcutilPath is the tool that manages the Universal Links database, relative to
+// the root of the simulator runtime.
+const swcutilPath = "/System/Library/PrivateFrameworks/SharedWebCredentials.framework/Support/swcutil"
+
+// ResetUniversalLinksCache clears the simulator's database of associated domains
+// and restarts the daemon that owns it. Other simulators and the Mac are not affected.
+func ResetUniversalLinksCache(run Runner, udid string) error {
+	// simctl spawn resolves absolute paths on the Mac, not inside the runtime.
+	out, err := run("simctl", "getenv", udid, "SIMULATOR_ROOT")
+	if err != nil {
+		return fmt.Errorf("cannot locate the simulator runtime: %w", err)
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return errors.New("cannot locate the simulator runtime: SIMULATOR_ROOT is empty")
+	}
+
+	if _, err := run("simctl", "spawn", udid, root+swcutilPath, "reset"); err != nil {
+		return fmt.Errorf("swcutil reset failed: %w", err)
+	}
+	return nil
+}
