@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 <!-- git-cliff: end of header -->
+## [Unreleased]
+
+### Documentation
+- Add installation with Homebrew
+  - Documented by [@ns-vasilev](https://github.com/ns-vasilev) in Pull Request [#62](https://github.com/space-code/linkctl/pull/62).
+
 ## [0.1.0](https://github.com/space-code/linkctl/releases/tag/v0.1.0)
 
 Released on 2026-12-31.
@@ -67,4 +73,5 @@ Released on 2026-12-31.
 - Integrate `Mise` to the project
 - Generate `go.mod`
 
+[unreleased]: https://github.com/space-code/linkctl/compare/v0.1.0..HEAD
 
