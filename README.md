@@ -1,30 +1,75 @@
-# linkctl
+<h1 align="center" style="margin-top: 0px;">linkctl</h1>
 
-A command-line debugger for iOS deep links: universal links and custom URL schemes.
+<p align="center">
+<a href="https://github.com/space-code/linkctl/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/space-code/linkctl?style=flat"></a>
+<a href="https://github.com/space-code/linkctl/blob/main/go.mod"><img alt="Go Version" src="https://img.shields.io/github/go-mod/go-version/space-code/linkctl?style=flat"></a>
+<a href="https://github.com/space-code/linkctl/actions/workflows/main.yml"><img alt="CI" src="https://github.com/space-code/linkctl/actions/workflows/main.yml/badge.svg?branch=main"></a>
+</p>
 
-- **`scan`** lists every deep link pattern an Xcode project registers.
-- **`check-app`** checks that a project is configured to handle a given link.
-- **`validate`** checks the `apple-app-site-association` (AASA) file on the server.
-- **`open`** opens a link in a booted iOS simulator.
-- **`devices`** lists booted iOS simulators.
-- **`cache-reset`** clears the universal links cache of a booted iOS simulator.
+## Description
+
+linkctl is a command-line debugger for iOS deep links: universal links and custom URL schemes. It checks the Xcode project, the server and the simulator, so you can find out which of them keeps a link from opening your app.
 
 Android App Links are not supported yet.
 
+## Features
+
+🔍 **Project Scan** - Lists every deep link pattern an Xcode project registers  
+📱 **App Configuration Check** - Checks that a project is configured to handle a given link  
+🌐 **Server Validation** - Checks the `apple-app-site-association` (AASA) file on the server  
+🚀 **Simulator Control** - Opens links in a booted iOS simulator and clears its universal links cache  
+🤖 **Scriptable** - JSON output and exit codes for scripts and CI  
+💻 **Cross-Platform** - Project and server checks also run on Linux and Windows  
+
+## Table of Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+  - [Prebuilt Binaries](#prebuilt-binaries)
+  - [Build from Source](#build-from-source)
+- [Quick Start](#quick-start)
+- [Usage](#usage)
+  - [Scan a Project](#scan-a-project)
+  - [Check the App Configuration](#check-the-app-configuration)
+  - [Validate the Server](#validate-the-server)
+  - [Work with Simulators](#work-with-simulators)
+- [Commands](#commands)
+- [Scripting and CI](#scripting-and-ci)
+- [Limitations](#limitations)
+- [Communication](#communication)
+- [Contributing](#contributing)
+  - [Development Setup](#development-setup)
+- [Author](#author)
+- [License](#license)
+
+## Requirements
+
+| Command | Requirements |
+|---------|--------------|
+| `scan`, `check-app` | Any platform. With Xcode installed, build settings are resolved by `xcodebuild`; otherwise they are read directly from the project file, without `.xcconfig` files. |
+| `validate` | Any platform with network access |
+| `open`, `devices`, `cache-reset` | macOS with Xcode |
+
+Building from source requires Go 1.26 or later.
+
 ## Installation
 
-Download a binary for your platform from [Releases](https://github.com/space-code/linkctl/releases),
-then make it executable and put it on your `PATH`:
+### Prebuilt Binaries
+
+Download a binary for your platform from [Releases](https://github.com/space-code/linkctl/releases), then make it executable and put it on your `PATH`:
 
 ```sh
 chmod +x linkctl-darwin-arm64
 mv linkctl-darwin-arm64 /usr/local/bin/linkctl
 ```
 
-The macOS binaries are not notarized. If macOS blocks a binary downloaded with a browser, run
-`xattr -d com.apple.quarantine /usr/local/bin/linkctl`.
+The macOS binaries are not notarized. If macOS blocks a binary downloaded with a browser, run:
 
-Or build from source (requires Go 1.26 or later):
+```sh
+xattr -d com.apple.quarantine /usr/local/bin/linkctl
+```
+
+### Build from Source
 
 ```sh
 git clone https://github.com/space-code/linkctl.git
@@ -32,28 +77,77 @@ cd linkctl
 make install   # installs to /usr/local/bin, override with INSTALL_PREFIX
 ```
 
-### Requirements
+## Quick Start
 
-| Command | Requirements |
-| --- | --- |
-| `scan`, `check-app` | Any platform. With Xcode installed, build settings are resolved by `xcodebuild`; otherwise they are read directly from the project file, without `.xcconfig` files. |
-| `validate` | Network access |
-| `open`, `devices`, `cache-reset` | macOS with Xcode |
+Follow a universal link from the project to the simulator:
+
+```sh
+# 1. Is the app configured for this link?
+linkctl check-app https://example.com/profile --project ./MyApp.xcodeproj
+
+# 2. Is the server configured for universal links?
+linkctl validate https://example.com/profile
+
+# 3. Open the link in a booted simulator
+linkctl open https://example.com/profile
+```
 
 ## Usage
 
-```sh
-# What links does the app register?
-linkctl scan ./MyApp.xcodeproj
+### Scan a Project
 
-# Is the app configured for this link?
+List the links an app registers. The path can be an `.xcodeproj` or a directory containing one, and defaults to the current directory:
+
+```sh
+linkctl scan ./MyApp.xcodeproj
+```
+
+```
+ 🎯 TARGETS
+
+  MyApp
+  ├── Associated Domains:  applinks:example.com
+  ├── URL Schemes:         myapp
+  ├── Entitlements:        MyApp.entitlements
+  └── Info.plist:          Info.plist
+
+ 🔗 REGISTERED LINK PATTERNS
+
+  Universal Link    https://example.com/**                     → MyApp
+  Custom Scheme     myapp://**                                 → MyApp
+```
+
+### Check the App Configuration
+
+Check entitlements and associated domains for universal links, or `Info.plist` and URL types for custom schemes. No simulator is needed:
+
+```sh
 linkctl check-app "myapp://profile" --project ./MyApp.xcodeproj
 linkctl check-app https://example.com/profile -p . --target MyApp --configuration Debug
+```
 
-# Is the server configured for universal links?
+When a check fails, linkctl suggests a fix:
+
+```
+  ✗  [MyApp] Scheme Registered  Scheme 'other://' is NOT registered
+        ↳ Add 'other' to CFBundleURLSchemes in Info.plist
+```
+
+### Validate the Server
+
+Fetch the AASA file and check the SSL certificate, redirects, HTTP status, content type, file size and JSON structure:
+
+```sh
 linkctl validate https://example.com/profile
+```
 
-# Open the link in a simulator
+### Work with Simulators
+
+```sh
+# List booted simulators
+linkctl devices
+
+# Open a link
 linkctl open "myapp://profile"
 linkctl open https://example.com/profile --device "iPhone 17"
 
@@ -62,36 +156,88 @@ linkctl cache-reset --platform ios
 linkctl cache-reset --platform ios --device "iPhone 17"
 ```
 
-All of these commands, and `devices`, accept `--json`. Run `linkctl <command> --help` for all options.
+`--device` accepts a name or a UDID and is required when several simulators are booted.
 
-### Exit codes
+## Commands
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `scan` | Lists every deep link pattern an Xcode project registers | `linkctl scan ./MyApp.xcodeproj` |
+| `check-app` | Checks that a project is configured to handle a given link | `linkctl check-app "myapp://profile" -p .` |
+| `validate` | Checks the AASA file on the server | `linkctl validate https://example.com/profile` |
+| `open` | Opens a link in a booted iOS simulator | `linkctl open "myapp://profile"` |
+| `devices` | Lists booted iOS simulators | `linkctl devices` |
+| `cache-reset` | Clears the universal links cache of a booted iOS simulator | `linkctl cache-reset --platform ios` |
+| `version` | Shows the linkctl version | `linkctl version` |
+
+Run `linkctl <command> --help` for all options.
+
+## Scripting and CI
+
+Every command except `version` accepts `--json`:
+
+```sh
+linkctl scan ./MyApp.xcodeproj --json | jq -r '.registered_links[].pattern'
+```
+
+Exit codes let a script or a CI job stop on a broken configuration:
 
 | Code | Meaning |
-| --- | --- |
+|------|---------|
 | `0` | The check passed (warnings are allowed), the link was opened, or the cache was reset |
 | `1` | A check failed, `scan` found no links, or the command could not run |
 
-### Limitations
+## Limitations
 
-- Without `--target`, `check-app` checks the iOS app targets only. Extensions, frameworks, watch
-  apps and App Clips are checked when you name them.
-- `validate` checks the AASA file itself. It does not check whether the link's path matches the
-  rules in it.
-- `validate` requests the file directly from your server, while iOS loads it through Apple's CDN,
-  which may still serve an older version.
+- Without `--target`, `check-app` checks the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
+- `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it.
+- `validate` requests the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version.
 - `open` reports that the simulator accepted the link, not which app opened it.
-- `cache-reset` clears the simulator's cache only. Apple's CDN may still serve an older AASA file
-  afterwards.
+- `cache-reset` clears the simulator's cache only. Apple's CDN may still serve an older AASA file afterwards.
 
-## Development
+## Communication
+
+- 🐛 **Found a bug?** [Open an issue](https://github.com/space-code/linkctl/issues/new)
+- 💡 **Have a feature request?** [Open an issue](https://github.com/space-code/linkctl/issues/new)
+- 🔒 **Security issue?** Email nv3212@gmail.com
+
+## Contributing
+
+Contributions are welcome! Open an issue to discuss a bug or an idea, or send a pull request.
+
+### Development Setup
+
+Bootstrap the development environment (requires [mise](https://mise.jdx.dev)):
 
 ```sh
-make tools   # install the pinned dev tools with mise
-make dev     # format, vet, lint, test, build
+make tools           # install the pinned dev tools
+make install-hooks   # install the pre-commit hook
+```
+
+Before opening a pull request, run the full development cycle:
+
+```sh
+make dev   # format, vet, lint, test, build
 ```
 
 Pushing a `v*` tag builds the binaries and publishes a GitHub release.
 
+## Author
+
+**Nikita Vasilev**
+- Email: nv3212@gmail.com
+- GitHub: [@ns-vasilev](https://github.com/ns-vasilev)
+
 ## License
 
-linkctl is available under the MIT license. See [LICENSE](LICENSE).
+linkctl is released under the MIT license. See [LICENSE](LICENSE) for details.
+
+---
+
+<div align="center">
+
+**[⬆ back to top](#linkctl)**
+
+Made with ❤️ by [space-code](https://github.com/space-code)
+
+</div>
