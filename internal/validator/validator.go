@@ -16,7 +16,10 @@ import (
 	"github.com/space-code/linkctl/internal/parser"
 )
 
-const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
+const (
+	maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
+	maxRedirects     = 5
+)
 
 const (
 	wellKnownPath = "/.well-known/apple-app-site-association"
@@ -44,6 +47,8 @@ type Result struct {
 	FileType   string `json:"file_type,omitempty"`
 	ConfigURL  string `json:"config_url,omitempty"`
 	StatusCode int    `json:"status_code,omitempty"`
+	// RedirectedTo is the URL the file was read from, if ConfigURL redirects.
+	RedirectedTo string `json:"redirected_to,omitempty"`
 	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
 	AppIDs []string `json:"app_ids,omitempty"`
 	Issues []Issue  `json:"issues"`
@@ -60,6 +65,15 @@ func (r *Result) HasErrors() bool {
 		}
 	}
 	return false
+}
+
+func (r *Result) firstError() string {
+	for _, issue := range r.Issues {
+		if issue.Level == "error" {
+			return issue.Message
+		}
+	}
+	return ""
 }
 
 // ValidateDeepLink checks the server-side configuration for a link. A nil transport
@@ -100,16 +114,17 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 	}
 
 	result := check(wellKnownPath)
-	if result.StatusCode == 0 || result.StatusCode == http.StatusOK {
+	if result.Valid || result.StatusCode == 0 || result.StatusCode == http.StatusOK && result.RedirectedTo == "" {
 		return result, nil
 	}
-	// Apple also accepts a file at the old location when there is none at the main one. A
+	// Apple also accepts a file at the old location when there is none at the main one, or
+	// when that redirects to something else, such as a page (wikipedia.org does it). A
 	// broken file there is not reported: many sites answer any path with an HTML page.
 	if old := check(oldPath); old.Valid {
 		old.Issues = append(old.Issues, Issue{
 			Level: "warning",
-			Message: fmt.Sprintf("AASA is served only at the old location %s, move it to %s (HTTP status %d now)",
-				oldPath, wellKnownPath, result.StatusCode),
+			Message: fmt.Sprintf("AASA is served only at the old location %s, move it to %s. The problem there: %s",
+				oldPath, wellKnownPath, result.firstError()),
 		})
 		return old, nil
 	}
@@ -131,8 +146,12 @@ func newClient(transport http.RoundTripper) *http.Client {
 	return &http.Client{
 		Transport: transport,
 		Timeout:   10 * time.Second,
+		// Apple's documentation does not allow redirects, but its CDN follows them.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
+			if req.URL.Scheme != "https" || len(via) > maxRedirects {
+				return http.ErrUseLastResponse
+			}
+			return nil
 		},
 	}
 }
@@ -161,8 +180,9 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("AASA endpoint redirected with status %d (Apple requires direct 200 OK without redirects)", resp.StatusCode),
+			Level: "error",
+			Message: fmt.Sprintf("AASA endpoint redirected with status %d to '%s', which cannot be used (Apple requires direct 200 OK over HTTPS)",
+				resp.StatusCode, resp.Header.Get("Location")),
 		})
 		return
 	}
@@ -174,6 +194,14 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		}
 		res.Issues = append(res.Issues, Issue{Level: "error", Message: message})
 		return
+	}
+
+	if resp.Request != nil && resp.Request.URL.String() != targetURL {
+		res.RedirectedTo = resp.Request.URL.String()
+		res.Issues = append(res.Issues, Issue{
+			Level:   "warning",
+			Message: fmt.Sprintf("AASA is redirected to %s. Apple requires a file without redirects, although its CDN follows them", res.RedirectedTo),
+		})
 	}
 
 	contentType := resp.Header.Get("Content-Type")

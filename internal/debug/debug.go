@@ -92,6 +92,14 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 			if result := compareWithCDN(origin, devices); result != nil {
 				results = append(results, *result)
 			}
+		} else if file := origin.files[len(origin.files)-1]; origin.opens && file.RedirectedTo != "" {
+			results = append(results, models.ValidationResult{
+				Check:   "AASA Redirect",
+				Status:  models.StatusFail,
+				Message: fmt.Sprintf("AASA on %s is redirected to %s", file.Domain, file.RedirectedTo),
+				Detail:  "With '?mode=' in the associated domain iOS loads the file directly, and Apple requires it to have no redirects",
+			})
+			origin.ok = false
 		}
 
 		for _, result := range results {

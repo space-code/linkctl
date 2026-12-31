@@ -351,3 +351,42 @@ func TestRun_AppleCDN(t *testing.T) {
 		})
 	}
 }
+
+// Apple's CDN follows redirects, but the CDN is not used for domains with a mode.
+func TestCheckServers_Redirect(t *testing.T) {
+	const path = "/.well-known/apple-app-site-association"
+	link, err := parser.Parse("https://example.com/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := serve(map[string]string{"www.example.com": "ABCDE12345.com.example.app"})
+	transport := mirrorCDN(roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "example.com" {
+			return &http.Response{
+				StatusCode: http.StatusMovedPermanently,
+				Header:     http.Header{"Location": {"https://www.example.com" + path}},
+				Body:       http.NoBody,
+				Request:    r,
+			}, nil
+		}
+		return files(r)
+	}))
+
+	for domain, want := range map[string]struct {
+		ok   bool
+		last string
+	}{
+		"applinks:example.com":                {true, "[MyApp] Apple CDN=PASS"},
+		"applinks:example.com?mode=developer": {false, "[MyApp] AASA Redirect=FAIL"},
+	} {
+		target := models.XcodeTarget{Name: "MyApp", BundleID: "com.example.app", AssociatedDomains: []string{domain}}
+		report := &Report{App: &models.AppCheckReport{Link: link, CheckedTargets: []models.XcodeTarget{target}}, OK: true}
+		if err := report.checkServers(transport); err != nil {
+			t.Fatal(err)
+		}
+		last := report.Match[len(report.Match)-1]
+		if got := last.Check + "=" + string(last.Status); report.OK != want.ok || got != want.last {
+			t.Errorf("%s: ok = %v, last result %s, want ok = %v, %s", domain, report.OK, got, want.ok, want.last)
+		}
+	}
+}

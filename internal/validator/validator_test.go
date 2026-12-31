@@ -138,7 +138,7 @@ func TestValidateDeepLink_OldLocation(t *testing.T) {
 	}{
 		{"only the main one", file{200, validAASA}, file{404, ""}, true, wellKnown, ""},
 		{"only the old one", file{404, ""}, file{200, validAASA}, true, old, "only at the old location"},
-		{"the main one redirects", file{301, ""}, file{200, validAASA}, true, old, "HTTP status 301"},
+		{"the main one redirects", file{301, ""}, file{200, validAASA}, true, old, "status 301"},
 		{"none", file{404, ""}, file{404, ""}, false, wellKnown, "HTTP status 404"},
 		{"a page for any path", file{404, ""}, file{200, "<html>"}, false, wellKnown, "HTTP status 404"},
 		{"a broken main one", file{200, "<html>"}, file{200, validAASA}, false, wellKnown, "not valid JSON"},
@@ -181,5 +181,54 @@ func TestUserAgent(t *testing.T) {
 	validator.CheckCDN("example.com", transport)
 	if requests != 3 { // both locations and the CDN
 		t.Errorf("expected 3 requests, got %d", requests)
+	}
+}
+
+func TestValidateDeepLink_Redirects(t *testing.T) {
+	const file = "/.well-known/apple-app-site-association"
+	tests := []struct {
+		name      string
+		redirects map[string]string // URL → Location, other URLs serve body
+		body      string
+		valid     bool
+		to, issue string
+	}{
+		{"to another host", map[string]string{"https://example.com" + file: "https://www.example.com" + file}, validAASA, true, "https://www.example.com" + file, "warning AASA is redirected to https://www.example.com"},
+		{"relative", map[string]string{"https://example.com" + file: "/aasa.json"}, validAASA, true, "https://example.com/aasa.json", "warning AASA is redirected"},
+		{"to a page", map[string]string{"https://example.com" + file: "/"}, "<html>", false, "https://example.com/", "not valid JSON"},
+		{"to a page, with a file at the old location", map[string]string{
+			"https://example.com" + file: "/404", "https://example.com/404": "https://example.com/page", "https://example.com/page": "page",
+		}, validAASA, true, "", "warning AASA is served only at the old location"},
+		{"to HTTP", map[string]string{"https://example.com" + file: "http://example.com/a", "https://example.com/apple-app-site-association": "http://example.com/a"}, validAASA, false, "", "to 'http://example.com/a', which cannot be used"},
+		{"in a loop", map[string]string{"https://example.com" + file: file, "https://example.com/apple-app-site-association": "/apple-app-site-association"}, validAASA, false, "", "which cannot be used"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := validator.ValidateDeepLink("https://example.com/a", roundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Scheme != "https" {
+					t.Errorf("unexpected request to %s", r.URL)
+				}
+				header := http.Header{"Content-Type": {"application/json"}}
+				location, ok := tt.redirects[r.URL.String()]
+				if location == "page" {
+					return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader("<html>")), Request: r}, nil
+				}
+				if ok {
+					header.Set("Location", location)
+					return &http.Response{StatusCode: http.StatusMovedPermanently, Header: header, Body: http.NoBody, Request: r}, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(tt.body)), Request: r}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var issues []string
+			for _, i := range res.Issues {
+				issues = append(issues, i.Level+" "+i.Message)
+			}
+			if res.Valid != tt.valid || res.RedirectedTo != tt.to || !strings.Contains(strings.Join(issues, "; "), tt.issue) {
+				t.Errorf("valid = %v, redirected to %q, issues: %v", res.Valid, res.RedirectedTo, issues)
+			}
+		})
 	}
 }
