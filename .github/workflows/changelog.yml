@@ -1,0 +1,43 @@
+name: changelog
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*'] # moves the changes from "Unreleased" to the new version
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: changelog
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: main # also for tags, the commit goes to the branch
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        uses: jdx/mise-action@v5
+        with:
+          install_args: git-cliff
+
+      - name: Generate CHANGELOG.md
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: git-cliff --output CHANGELOG.md
+
+      # A push with the default token does not start workflows, so this cannot loop.
+      - name: Commit CHANGELOG.md
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          commit_message: 'chore(changelog): update CHANGELOG.md'
+          file_pattern: CHANGELOG.md
+          commit_user_name: github-actions[bot]
+          commit_user_email: github-actions[bot]@users.noreply.github.com

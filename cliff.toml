@@ -1,25 +1,120 @@
-# Release notes for GitHub Releases, see .github/workflows/release.yml
+# Configuration of git-cliff for CHANGELOG.md (.github/workflows/changelog.yml) and for
+# the notes of GitHub Releases (.github/workflows/release.yml).
+# https://git-cliff.org/docs/configuration
+
+[remote.github]
+owner = "space-code"
+repo = "linkctl"
 
 [changelog]
+header = """
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+{#- Table of contents: releases grouped by major and minor version, newest first -#}
+{%- set_global majors = [] -%}
+{%- set_global minors = [] -%}
+{%- for release in releases -%}
+    {%- if release.version -%}
+        {%- set parts = release.version | trim_start_matches(pat="v") | split(pat=".") -%}
+        {%- set major = parts | first -%}
+        {%- set minor = parts | slice(end=2) | join(sep=".") -%}
+        {%- if major not in majors -%}{%- set_global majors = majors | concat(with=major) -%}{%- endif -%}
+        {%- if minor not in minors -%}{%- set_global minors = minors | concat(with=minor) -%}{%- endif -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- for major in majors -%}
+    {{ "\n\n" }}#### {{ major }}.x Releases
+    {%- for minor in minors -%}
+        {%- if minor is starting_with(major ~ ".") -%}
+            {%- set_global links = [] -%}
+            {%- for release in releases -%}
+                {%- if release.version -%}
+                    {%- set version = release.version | trim_start_matches(pat="v") -%}
+                    {%- if version is starting_with(minor ~ ".") -%}
+                        {%- set anchor = version | replace(from=".", to="") -%}
+                        {%- set_global links = links | concat(with="[" ~ version ~ "](#" ~ anchor ~ ")") -%}
+                    {%- endif -%}
+                {%- endif -%}
+            {%- endfor -%}
+            {{ "\n" }}- `{{ minor }}.x` Releases - {{ links | join(sep=" | ") }}
+        {%- endif -%}
+    {%- endfor -%}
+{%- endfor -%}{{ "\n\n" }}---
+"""
+
 body = """
-{% for group, commits in commits | group_by(attribute="group") %}
-### {{ group | striptags | trim }}
-{% for commit in commits %}
-- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | split(pat="\n") | first | upper_first }}\
-{% endfor %}
-{% endfor %}
+{%- macro remote_url() -%}
+    https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{%- if version -%}
+    ## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}/releases/tag/{{ version }})
+    {{ "\n" }}Released on {{ timestamp | date(format="%Y-%m-%d") }}.
+{%- else -%}
+    ## [Unreleased]
+{%- endif -%}
+
+{%- for group, commits in commits | group_by(attribute="group") -%}
+    {%- set group = group | striptags | trim -%}
+    {%- if group == "Features" -%}
+        {%- set action = "Implemented by" -%}
+    {%- elif group == "Bug Fixes" -%}
+        {%- set action = "Fixed by" -%}
+    {%- elif group == "Performance" -%}
+        {%- set action = "Optimized by" -%}
+    {%- elif group == "Documentation" -%}
+        {%- set action = "Documented by" -%}
+    {%- else -%}
+        {%- set action = "Contributed by" -%}
+    {%- endif -%}
+    {{ "\n\n" }}### {{ group }}
+    {%- for commit in commits -%}
+        {{ "\n" }}- {{ commit.message | split(pat="\n") | first | upper_first | trim }}
+        {%- if commit.remote.username and commit.remote.pr_number -%}
+            {{ "\n" }}  - {{ action }} [@{{ commit.remote.username }}](https://github.com/{{ commit.remote.username }}) in Pull Request [#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }}).
+        {%- endif -%}
+    {%- endfor -%}
+{%- endfor -%}{{ "\n\n" }}
+"""
+
+footer = """
+{%- for release in releases -%}
+    {%- if release.previous.version -%}
+        {%- set url = "https://github.com/" ~ remote.github.owner ~ "/" ~ remote.github.repo ~ "/compare/" ~ release.previous.version -%}
+        {%- if release.version -%}
+            [{{ release.version | trim_start_matches(pat="v") }}]: {{ url }}..{{ release.version }}
+        {%- else -%}
+            [unreleased]: {{ url }}..HEAD
+        {%- endif -%}
+        {{ "\n" }}
+    {%- endif -%}
+{%- endfor -%}
 """
 trim = true
 
 [git]
 conventional_commits = true
 filter_unconventional = true
-tag_pattern = "v[0-9].*"
+commit_preprocessors = [
+  { pattern = '\s*\(#[0-9]+\)', replace = "" }, # the link to the pull request is added above
+]
+# The numbers set the order of the groups and are removed from the output.
 commit_parsers = [
-  { message = "^[a-z]+\\(deps\\)", skip = true },
+  { message = "^[a-z]+\\(deps.*\\)", skip = true },
+  { message = "^chore\\(changelog\\)", skip = true },
   { message = "^feat", group = "<!-- 0 -->Features" },
   { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
   { message = "^perf", group = "<!-- 2 -->Performance" },
-  { message = "^docs", group = "<!-- 3 -->Documentation" },
-  { message = ".*", skip = true },
+  { message = "^refactor", group = "<!-- 3 -->Refactor" },
+  { message = "^docs", group = "<!-- 4 -->Documentation" },
+  { message = "^test", group = "<!-- 5 -->Testing" },
+  { message = "^(chore|ci|build|style)", group = "<!-- 6 -->Miscellaneous Tasks" },
 ]
+tag_pattern = "^v[0-9]"
+ignore_tags = "-" # pre-releases such as v1.0.0-rc.1: their changes go to the next release
+sort_commits = "newest"

@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 env:
   GO_VERSION: '1.26.x'
@@ -45,8 +46,16 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }} # for git-cliff, to link authors and pull requests
         run: |
-          git-cliff --current --strip all --output "$RUNNER_TEMP/notes.md"
+          # Changes since the last stable release. "git-cliff --current" would count from the
+          # last pre-release instead.
+          previous=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          git-cliff --tag "$GITHUB_REF_NAME" --strip all --output "$RUNNER_TEMP/full-notes.md" \
+            ${previous:+"$previous..HEAD"}
+          # The title of the release has the version already.
+          sed '/^## \[/d' "$RUNNER_TEMP/full-notes.md" > "$RUNNER_TEMP/notes.md"
+
           prerelease=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           # ${a[@]+...}: bash 3.2 on macOS treats an empty array as unset under set -u.
