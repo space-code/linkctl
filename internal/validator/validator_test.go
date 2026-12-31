@@ -239,3 +239,27 @@ func TestValidateDeepLink_Redirects(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDeepLink_WebCredentialsAtOldLocation(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apple-app-site-association" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"webcredentials": {"apps": ["ABCDE12345.com.example.app"]}}`)
+	}))
+	t.Cleanup(server.Close)
+
+	res, err := validator.ValidateDeepLink(server.URL, server.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file works for credentials, but no universal link can use it.
+	if len(res.WebCredentials) != 1 || res.Valid {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	if issues := res.FileIssues(); len(issues) != 1 || issues[0].Level != "warning" {
+		t.Errorf("file issues = %+v, want only the warning about the old location", issues)
+	}
+}

@@ -11,11 +11,11 @@ import (
 	"github.com/space-code/linkctl/internal/models"
 )
 
-func TestLinkDomains(t *testing.T) {
-	got, problems := LinkDomains(app("MyApp", []string{
+func TestDomains(t *testing.T) {
+	got, credentials, problems := Domains(app("MyApp", []string{
 		"applinks:example.com", "applinks:*.example.com?mode=developer", "applinks:example.com",
 		"applinks:*.other.com", "applinks:dev.example.com?mode=developer",
-		"webcredentials:example.com", "appclips:example.com", "activitycontinuation:example.com",
+		"webcredentials:example.com", "webcredentials:*.example.com?mode=developer", "appclips:example.com", "activitycontinuation:example.com",
 	}, nil))
 	want := []LinkDomain{
 		{Host: "example.com", Entries: []string{"example.com", "*.example.com"}, UsesCDN: true},
@@ -25,27 +25,33 @@ func TestLinkDomains(t *testing.T) {
 	if len(problems) != 0 || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, problems %+v, want %+v", got, problems, want)
 	}
+	want = []LinkDomain{{Host: "example.com", Entries: []string{"example.com", "*.example.com"}, UsesCDN: true}}
+	if !reflect.DeepEqual(credentials, want) {
+		t.Errorf("credentials = %+v, want %+v", credentials, want)
+	}
 	if !got[0].Covers("a.example.com") || got[0].Covers("example.com") || got[2].Covers("a.dev.example.com") {
 		t.Error("only a wildcard covers subdomains")
 	}
 }
 
-func TestLinkDomains_Problems(t *testing.T) {
+func TestDomains_Problems(t *testing.T) {
 	tests := map[string]struct {
 		status models.Status
 		text   string
 	}{
-		"example.com":                  {models.StatusFail, "no service prefix"},
-		"https://example.com":          {models.StatusFail, "no service prefix"},
-		"applinks:example.com:8443":    {models.StatusFail, "Change to 'applinks:example.com'"},
-		"applinks:https://example.com": {models.StatusFail, "not a valid domain"},
-		"applinks:example.com/":        {models.StatusFail, "not a valid domain"},
-		"applinks:":                    {models.StatusFail, "not a valid domain"},
-		"applinks:$(DOMAIN)":           {models.StatusWarning, "was not checked"},
+		"example.com":                     {models.StatusFail, "no service prefix"},
+		"https://example.com":             {models.StatusFail, "no service prefix"},
+		"applinks:example.com:8443":       {models.StatusFail, "Change to 'applinks:example.com'"},
+		"webcredentials:example.com:8443": {models.StatusFail, "Change to 'webcredentials:example.com'"},
+		"webcredentials:example.com/":     {models.StatusFail, "Use 'webcredentials:example.com'"},
+		"applinks:https://example.com":    {models.StatusFail, "not a valid domain"},
+		"applinks:example.com/":           {models.StatusFail, "not a valid domain"},
+		"applinks:":                       {models.StatusFail, "not a valid domain"},
+		"applinks:$(DOMAIN)":              {models.StatusWarning, "was not checked"},
 	}
 	for entry, want := range tests {
-		domains, problems := LinkDomains(app("MyApp", []string{entry}, nil))
-		if len(domains) != 0 || len(problems) != 1 || problems[0].Status != want.status ||
+		domains, credentials, problems := Domains(app("MyApp", []string{entry}, nil))
+		if len(domains)+len(credentials) != 0 || len(problems) != 1 || problems[0].Status != want.status ||
 			!strings.Contains(problems[0].Message+" "+problems[0].Detail, want.text) {
 			t.Errorf("%s: domains %+v, problems %+v, want %s with %q", entry, domains, problems, want.status, want.text)
 		}
@@ -53,7 +59,7 @@ func TestLinkDomains_Problems(t *testing.T) {
 
 	target := app("MyApp", nil, nil)
 	target.EntitlementsError = "no such file"
-	if _, problems := LinkDomains(target); len(problems) != 1 || problems[0].Status != models.StatusFail {
+	if _, _, problems := Domains(target); len(problems) != 1 || problems[0].Status != models.StatusFail {
 		t.Errorf("unreadable entitlements: %+v", problems)
 	}
 }

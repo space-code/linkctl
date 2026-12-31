@@ -185,7 +185,7 @@ func TestMatchApp(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", tt.appIDs)
+			got, _ := matchApp(models.XcodeTarget{BundleID: tt.bundleID, TeamID: tt.teamID}, "example.com", "applinks.details", tt.appIDs)
 			if got.Status != tt.want || !strings.Contains(got.Message+" "+got.Detail, tt.text) {
 				t.Errorf("got %+v, want %s with %q", got, tt.want, tt.text)
 			}

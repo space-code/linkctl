@@ -33,7 +33,11 @@ func site(entries map[string]string) roundTripper {
 		if entry != "" {
 			res.StatusCode = http.StatusOK
 			res.Header.Set("Content-Type", "application/json")
-			res.Body = io.NopCloser(strings.NewReader(`{"applinks": {"details": [{` + entry + `}]}}`))
+			body := `{"applinks": {"details": [{` + entry + `}]}}`
+			if strings.HasPrefix(entry, "{") { // a whole file
+				body = entry
+			}
+			res.Body = io.NopCloser(strings.NewReader(body))
 		}
 		return res, nil
 	}
@@ -134,7 +138,7 @@ func TestCheckProject_Targets(t *testing.T) {
 }
 
 func TestCheckProject_NothingRegistered(t *testing.T) {
-	report := checkProject([]models.XcodeTarget{projectTarget("App", "com.example.app", []string{"webcredentials:example.com"}, nil)}, site(nil))
+	report := checkProject([]models.XcodeTarget{projectTarget("App", "com.example.app", []string{"activitycontinuation:example.com"}, nil)}, site(nil))
 	if report.OK {
 		t.Error("a project without deep links must not pass")
 	}
@@ -169,5 +173,53 @@ func TestRunProject(t *testing.T) {
 	}
 	if _, err := RunProject(Options{Project: t.TempDir()}, nil); err == nil {
 		t.Error("expected an error for a directory without a project")
+	}
+}
+
+func TestCheckProject_WebCredentials(t *testing.T) {
+	const (
+		lists  = `{"webcredentials": {"apps": ["ABCDE12345.com.example.app"]}}`
+		others = `{"webcredentials": {"apps": ["ABCDE12345.com.example.other"]}}`
+		none   = `{"applinks": {"details": [{"appID": "ABCDE12345.com.example.app", "paths": ["*"]}]}}`
+	)
+	tests := []struct {
+		name    string
+		domain  string
+		entries map[string]string
+		ok      bool
+		want    string
+		text    string
+	}{
+		{"works without applinks", "example.com", map[string]string{"example.com": lists}, true, "App ID=PASS Apple CDN=PASS", "lists the app too"},
+		{"wildcard uses the base domain", "*.example.com", map[string]string{"example.com": lists}, true, "App ID=PASS Apple CDN=PASS", ""},
+		{"no file", "example.com", nil, false, "AASA=FAIL", "404"},
+		{"another app", "example.com", map[string]string{"example.com": others}, false, "App ID=FAIL", "to 'webcredentials.apps'"},
+		{"no section", "example.com", map[string]string{"example.com": none}, false, "App ID=FAIL", "lists no apps in 'webcredentials.apps' Add 'ABCDE12345.com.example.app' to it"},
+		{"malformed section", "example.com", map[string]string{"example.com": `{"webcredentials": ["ABCDE12345.com.example.app"]}`}, false, "App ID=FAIL", "lists no apps"},
+		{"no copy", "example.com", map[string]string{"example.com": lists, "cdn:example.com": ""}, true, "App ID=PASS Apple CDN=WARN", "no usable copy: AASA HTTP status 404"},
+		{"old copy", "example.com", map[string]string{"example.com": lists, "cdn:example.com": others}, true, "App ID=PASS Apple CDN=WARN", "does not list the app yet"},
+		{"only the copy works", "example.com", map[string]string{"example.com": others, "cdn:example.com": lists}, false, "App ID=FAIL Apple CDN=WARN", "still lists the app"},
+		{"CDN is not used", "example.com?mode=developer", map[string]string{"example.com": lists, "cdn:example.com": ""}, true, "App ID=PASS", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			report := checkProject([]models.XcodeTarget{
+				projectTarget("MyApp", "com.example.app", []string{"webcredentials:" + tt.domain}, nil),
+			}, site(tt.entries))
+
+			target := report.Targets[0]
+			if len(target.Domains) != 0 || len(target.WebCredentials) != 1 {
+				t.Fatalf("unexpected domains: %+v", target)
+			}
+			domain := target.WebCredentials[0]
+			var text strings.Builder
+			for _, c := range domain.Checks {
+				text.WriteString(c.Message + " " + c.Detail + " ")
+			}
+			if report.OK != tt.ok || domain.OK != tt.ok || checkStatuses(domain.Checks) != tt.want || !strings.Contains(text.String(), tt.text) {
+				t.Errorf("ok = %v, %+v, want ok = %v, %s with %q", report.OK, domain, tt.ok, tt.want, tt.text)
+			}
+		})
 	}
 }

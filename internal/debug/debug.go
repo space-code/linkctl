@@ -254,7 +254,7 @@ func cdnProblem(cdn verdict) string {
 // whether the file decides about the link, otherwise iOS tries the file of a less
 // specific domain.
 func matchServer(target models.XcodeTarget, server *validator.Result, host string, link *url.URL) ([]models.ValidationResult, bool) {
-	result, appIDs := matchApp(target, host, server.AppIDs)
+	result, appIDs := matchApp(target, host, "applinks.details", server.AppIDs)
 	result.Check = "App ID"
 	results := []models.ValidationResult{result}
 	if len(appIDs) == 0 { // no rules apply to the app
@@ -327,7 +327,7 @@ func matchPath(server *validator.Result, host string, appIDs []string, link *url
 
 // matchApp checks that the AASA file on host, which lists appIDs, lists the target.
 // It also returns the IDs that stand for the target.
-func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.ValidationResult, []string) {
+func matchApp(target models.XcodeTarget, host, section string, appIDs []string) (models.ValidationResult, []string) {
 	aasa := "AASA on " + host
 	if len(appIDs) == 0 {
 		return models.ValidationResult{
@@ -357,11 +357,7 @@ func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.V
 		}
 	}
 
-	want := target.TeamID + "." + target.BundleID
-	teamKnown := validator.IsAppID(want)
-	if !teamKnown {
-		want = "<TeamID>." + target.BundleID
-	}
+	want, teamKnown := expectedAppID(target)
 
 	switch {
 	case len(listed) == 0 && len(malformed) > 0:
@@ -374,7 +370,7 @@ func matchApp(target models.XcodeTarget, host string, appIDs []string) (models.V
 		return models.ValidationResult{
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("'%s' is not listed in %s", target.BundleID, aasa),
-			Detail:  fmt.Sprintf("Add '%s' to 'applinks.details', it lists only: %s", want, summarize(appIDs)),
+			Detail:  fmt.Sprintf("Add '%s' to '%s', it lists only: %s", want, section, summarize(appIDs)),
 		}, nil
 	case slices.Contains(listed, want):
 		return models.ValidationResult{
@@ -407,4 +403,13 @@ func summarize(items []string) string {
 		return strings.Join(items, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(items[:maxListed], ", "), len(items)-maxListed)
+}
+
+// expectedAppID returns the app ID of target, with a placeholder and false when its team
+// is unknown.
+func expectedAppID(target models.XcodeTarget) (string, bool) {
+	if id := target.TeamID + "." + target.BundleID; validator.IsAppID(id) {
+		return id, true
+	}
+	return "<TeamID>." + target.BundleID, false
 }
