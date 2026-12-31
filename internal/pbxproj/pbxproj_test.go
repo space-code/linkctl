@@ -445,7 +445,7 @@ func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
 			t.Parallel()
 			projDir, cleanup := createMockProject(t)
 			defer cleanup()
-			// xcodebuild reports an empty PRODUCT_NAME unless the target sets it, as Xcode's templates do.
+			// PRODUCT_NAME has no value unless the target sets it, as Xcode's templates do.
 			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>PRODUCT_NAME</key><string>$(TARGET_NAME)</string><key>UNUSED</key>")
 			rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>com.example.myapp</string>", "<string>"+raw+"</string>")
 

@@ -2,7 +2,6 @@ package pbxproj
 
 import (
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,17 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bitrise-io/go-utils/log"
 	"github.com/bitrise-io/go-xcode/plistutil"
 	"github.com/bitrise-io/go-xcode/xcodeproject/serialized"
 	"github.com/bitrise-io/go-xcode/xcodeproject/xcodeproj"
 	"github.com/space-code/linkctl/internal/models"
 )
-
-// go-xcode logs every xcodebuild call to stdout, which would corrupt --json output.
-func init() {
-	log.SetOutWriter(io.Discard)
-}
 
 func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeProject, error) {
 	xcprojPath, err := resolveXcodeprojDir(projectPath)
@@ -106,8 +99,8 @@ func isTestTarget(productType string) bool {
 }
 
 func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) models.XcodeTarget {
-	settings := targetSettings(proj, target, configuration)
-	projectRoot := filepath.Dir(proj.Path)
+	settings, problems := targetSettings(proj, target, configuration)
+	projectRoot := sourceRoot(proj)
 
 	t := models.XcodeTarget{
 		Name:               target.Name,
@@ -115,7 +108,8 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 		BundleID:           setting(settings, "PRODUCT_BUNDLE_IDENTIFIER"),
 		TeamID:             setting(settings, "DEVELOPMENT_TEAM"),
 		GeneratesInfoPlist: strings.EqualFold(setting(settings, "GENERATE_INFOPLIST_FILE"), "yes"),
-		WatchOS:            isWatchOS(settings),
+		WatchOS:            setting(settings, "PLATFORM_NAME") == "watchos",
+		SettingsProblems:   problems,
 	}
 
 	if path := setting(settings, "CODE_SIGN_ENTITLEMENTS"); path != "" {
@@ -156,46 +150,6 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 	return t
 }
 
-// targetSettings returns the build settings of a target. xcodebuild is the
-// authority, because it evaluates .xcconfig files and inherited values. It may be
-// unavailable (Linux, Windows) or fail to open the project, so its result is laid
-// over what the pbxproj itself says about the same configuration.
-func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) serialized.Object {
-	config := configuration
-	if config == "" {
-		config = target.BuildConfigurationList.DefaultConfigurationName
-	}
-	if config == "" {
-		config = proj.Proj.BuildConfigurationList.DefaultConfigurationName
-	}
-	if config == "" {
-		config = "Release"
-		if cfgs := target.BuildConfigurationList.BuildConfigurations; len(cfgs) > 0 {
-			config = cfgs[0].Name
-		}
-	}
-
-	projectRoot := filepath.Dir(proj.Path)
-	settings := serialized.Object{
-		"TARGET_NAME":   target.Name,
-		"TARGETNAME":    target.Name,
-		"PRODUCT_NAME":  target.Name,
-		"PROJECT_NAME":  proj.Name,
-		"SRCROOT":       projectRoot,
-		"PROJECT_DIR":   projectRoot,
-		"CONFIGURATION": config,
-	}
-	for _, list := range []xcodeproj.ConfigurationList{proj.Proj.BuildConfigurationList, target.BuildConfigurationList} {
-		if cfg := findConfiguration(list, config); cfg != nil {
-			maps.Copy(settings, cfg.BuildSettings)
-		}
-	}
-	if resolved, err := proj.TargetBuildSettings(target.Name, config); err == nil {
-		maps.Copy(settings, resolved)
-	}
-	return settings
-}
-
 // setting returns the value of a build setting with variables expanded, or "".
 func setting(settings serialized.Object, key string) string {
 	raw, err := settings.String(key)
@@ -203,10 +157,6 @@ func setting(settings serialized.Object, key string) string {
 		return ""
 	}
 	return expandVars(raw, settings)
-}
-
-func isWatchOS(settings serialized.Object) bool {
-	return setting(settings, "PLATFORM_NAME") == "watchos" || setting(settings, "SDKROOT") == "watchos"
 }
 
 var (

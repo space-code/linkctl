@@ -1,0 +1,4 @@
+INCLUDED = yes
+AFTER_INCLUDE = included
+#include "Sibling.xcconfig"
+#include "Included.xcconfig"

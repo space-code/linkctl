@@ -83,6 +83,7 @@ func ScanProject(projectPath string) (*models.ProjectScan, error) {
 			AssociatedDomains: t.AssociatedDomains,
 			EntitlementsPath:  t.EntitlementsPath,
 			InfoPlistPath:     t.InfoPlistPath,
+			SettingsProblems:  t.SettingsProblems,
 		}
 		for _, us := range t.URLSchemes {
 			ts.URLSchemes = append(ts.URLSchemes, us.Schemes...)
@@ -232,7 +233,10 @@ func receivesLinks(t models.XcodeTarget) bool {
 
 // checkIOSTarget validates a single Xcode target against the link.
 func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix string, isUniversalLink bool) []models.ValidationResult {
-	var results []models.ValidationResult
+	results := SettingsProblems(target)
+	for i := range results {
+		results[i].Check = prefix + " " + results[i].Check
+	}
 
 	if target.EntitlementsPath == "" {
 		status := models.StatusInfo
@@ -286,6 +290,21 @@ func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix str
 		})
 	}
 
+	return results
+}
+
+// SettingsProblems returns a warning for every problem that makes build settings of target
+// unknown. They are not failures, the settings that matter may be set elsewhere.
+func SettingsProblems(target models.XcodeTarget) []models.ValidationResult {
+	var results []models.ValidationResult
+	for _, p := range target.SettingsProblems {
+		results = append(results, models.ValidationResult{
+			Check:   "Build Settings",
+			Status:  models.StatusWarning,
+			Message: p,
+			Detail:  "The settings from this file are unknown. If a tool such as CocoaPods creates it, run the tool first",
+		})
+	}
 	return results
 }
 

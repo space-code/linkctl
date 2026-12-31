@@ -235,3 +235,20 @@ func TestUsesCDN(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsProblems_AreWarnings(t *testing.T) {
+	target := models.XcodeTarget{
+		Name: "MyApp", InfoPlistPath: "Info.plist",
+		URLSchemes:       []models.URLScheme{{Schemes: []string{"myapp"}}},
+		SettingsProblems: []string{"Cannot read Pods.xcconfig: no such file or directory"},
+	}
+	results := checkIOSTarget(target, &models.DeepLink{Scheme: "myapp"}, "[MyApp]", false)
+	if r := results[0]; r.Check != "[MyApp] Build Settings" || r.Status != models.StatusWarning || r.Message != target.SettingsProblems[0] {
+		t.Errorf("unexpected result: %+v", r)
+	}
+	for _, r := range results {
+		if r.Status == models.StatusFail {
+			t.Errorf("unexpected failure: %+v", r)
+		}
+	}
+}

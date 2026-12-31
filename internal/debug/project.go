@@ -72,7 +72,7 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 		schemes, schemeProblems := appcheck.Schemes(target)
 		report.Targets[i] = TargetReport{
 			Name: target.Name, BundleID: target.BundleID, Schemes: schemes,
-			Checks: append(problems, schemeProblems...),
+			Checks: slices.Concat(appcheck.SettingsProblems(target), problems, schemeProblems),
 		}
 		for _, d := range slices.Concat(links, shared) {
 			hosts = append(hosts, d.Host)

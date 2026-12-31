@@ -51,7 +51,7 @@ Android App Links are not supported yet.
 
 | Command | Requirements |
 |---------|--------------|
-| `scan`, `check-app` | Any platform. With Xcode installed, build settings are resolved by `xcodebuild`; otherwise they are read directly from the project file, without `.xcconfig` files. |
+| `scan`, `check-app` | Any platform, Xcode is not needed. Build settings are read from the project and its `.xcconfig` files, so nothing is built and no Swift packages are downloaded. |
 | `validate` | Any platform with network access |
 | `debug` | Same as `check-app`, and network access for universal links |
 | `open`, `devices`, `cache-reset` | macOS with Xcode |
@@ -288,13 +288,14 @@ jobs:
 
 Set `LINKCTL_VERSION` to the [release](https://github.com/space-code/linkctl/releases) you want to use.
 
-`ubuntu-latest` with `BINARY: linkctl-linux-amd64` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).
+`ubuntu-latest` with `BINARY: linkctl-linux-amd64` also works. If a tool such as CocoaPods or XcodeGen creates the project or its `.xcconfig` files, run it before linkctl.
 
 These checks cover the configuration that lets a link open the app. To check which screen the app shows, use UI tests.
 
 ## Limitations
 
 - Without `--target`, `check-app` and `debug` check the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
+- Build settings are read without Xcode, so values that only Xcode knows are reported as unknown, such as a bundle ID with `$(SDK_VERSION)`. Conditions for one SDK version or architecture, such as `[sdk=iphoneos18.0]` or `[arch=arm64]`, are ignored.
 - `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it, use `debug` for that.
 - `validate` requests the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version. `debug` checks both and warns when the results differ.
 - `open` reports that the simulator accepted the link, not which app opened it.

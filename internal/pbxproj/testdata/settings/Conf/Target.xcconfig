@@ -1,0 +1,38 @@
+// A comment
+CHAIN = $(inherited) target.xcconfig
+LATE_VALUE = high
+TWICE = one
+TWICE = $(inherited) two
+PLAIN_LAST[sdk=iphoneos*] = device
+PLAIN_LAST = plain
+CONDITION_LAST = plain
+CONDITION_LAST[sdk=iphoneos*] = device
+TWO_CONDITIONS[sdk=iphone*] = first
+TWO_CONDITIONS[sdk=iphoneos*] = second
+CONDITION_INHERITS = plain
+CONDITION_INHERITS[sdk=iphoneos*] = $(inherited) device
+SIMULATOR[sdk=iphonesimulator*] = simulator
+NO_WILDCARD[sdk=iphoneos] = device
+ONE_ARCH[arch=arm64] = arm64
+ANY_ARCH[arch=*] = any
+IN_RELEASE[config=Release] = yes
+IN_REL[config=Rel*] = yes
+IN_DEBUG[config=Debug] = yes
+BOTH[sdk=iphoneos*][config=Release] = yes
+COMMA[sdk=iphoneos*,arch=*] = yes
+COMMA_AND_SPACE[sdk=iphoneos*, arch=*] = yes
+URL = https://example.com
+SEMICOLON = value;
+SEMICOLONS = a; b ;
+QUOTES = "a b"
+SPACES   =    a   b   
+CONTINUED = one \
+  two
+EMPTY =
+PATH_VALUE = a/b
+BARE = $PATH_VALUE
+UPPER = $(PATH_VALUE:upper)
+NESTED_NAME = $(PATH_$(NAME_END))
+NAME_END = VALUE
+NAMES = $(TARGET_NAME)|$(PROJECT_NAME)|$(CONFIGURATION)|$(PLATFORM_NAME)
+#include "Shared/CRLF.xcconfig"

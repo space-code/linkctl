@@ -1,0 +1,10 @@
+LAYER = project file
+CHAIN = project.xcconfig
+SELF = project.xcconfig
+LIST = base
+LOWER_CONDITION[sdk=iphoneos*] = device
+LATE_VALUE = low
+#include "Shared/Included.xcconfig"
+#include "Conf/Shared/FromRoot.xcconfig"
+#include? "Optional.xcconfig"
+AFTER_INCLUDE = after

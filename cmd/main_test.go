@@ -76,6 +76,34 @@ func TestJSONOutput_IsPureJSON(t *testing.T) {
 	}
 }
 
+// xcodebuild would download the Swift packages of the project.
+func TestProjectCommands_DoNotRunXcodebuild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake xcodebuild is a shell script")
+	}
+	dir := t.TempDir()
+	called := filepath.Join(dir, "called")
+	script := "#!/bin/sh\necho \"$@\" >> '" + called + "'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "xcodebuild"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	project := filepath.Join("testdata", "ios")
+	for _, args := range [][]string{
+		{"scan", project},
+		{"check-app", "myapp://profile", "-p", project},
+		{"debug", "myapp://profile", "-p", project},
+	} {
+		if stdout, stderr, code := linkctl(t, args...); code != 0 {
+			t.Errorf("%v: exit code %d, stdout: %s, stderr: %s", args, code, stdout, stderr)
+		}
+	}
+	if calls, err := os.ReadFile(called); err == nil {
+		t.Errorf("xcodebuild was called with: %s", calls)
+	}
+}
+
 func TestDebug_FailedCheckExitCode(t *testing.T) {
 	stdout, stderr, code := linkctl(t, "debug", "other://profile", "-p", filepath.Join("testdata", "ios"))
 	if code != 1 || !strings.Contains(stdout, "'other://' is NOT registered") {
