@@ -127,6 +127,7 @@ type XcodeProject struct {
 type XcodeTarget struct {
 	Name        string `json:"name"`
 	BundleID    string `json:"bundle_id,omitempty"`
+	TeamID      string `json:"team_id,omitempty"`      // DEVELOPMENT_TEAM
 	ProductType string `json:"product_type,omitempty"` // e.g. "com.apple.product-type.application"
 	WatchOS     bool   `json:"watch_os,omitempty"`
 
@@ -186,6 +187,9 @@ type AppCheckReport struct {
 	// One of these is populated depending on platform.
 	XcodeProject    *XcodeProject    `json:"xcode_project,omitempty"`
 	AndroidManifest *AndroidManifest `json:"android_manifest,omitempty"`
+
+	// CheckedTargets are the targets the checks ran on, a subset of XcodeProject.Targets.
+	CheckedTargets []XcodeTarget `json:"-"`
 
 	Link    *DeepLink          `json:"link"`
 	Checks  []ValidationResult `json:"checks"`

@@ -113,6 +113,7 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 		Name:               target.Name,
 		ProductType:        target.ProductType,
 		BundleID:           setting(settings, "PRODUCT_BUNDLE_IDENTIFIER"),
+		TeamID:             setting(settings, "DEVELOPMENT_TEAM"),
 		GeneratesInfoPlist: strings.EqualFold(setting(settings, "GENERATE_INFOPLIST_FILE"), "yes"),
 		WatchOS:            isWatchOS(settings),
 	}

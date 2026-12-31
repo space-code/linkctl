@@ -194,3 +194,23 @@ func TestDetectPlatform_TrailingSlash(t *testing.T) {
 		t.Errorf("detectPlatform() = %q, %v", got, err)
 	}
 }
+
+func TestAASAHost(t *testing.T) {
+	tests := []struct {
+		host    string
+		domains []string
+		want    string
+	}{
+		{"example.com", []string{"applinks:example.com"}, "example.com"},
+		{"shop.example.com", []string{"applinks:*.example.com?mode=developer"}, "example.com"},
+		{"shop.example.com:8443", []string{"applinks:*.example.com"}, "example.com"},
+		{"shop.example.com", []string{"applinks:*.example.com", "applinks:shop.example.com"}, "shop.example.com"},
+		{"shop.example.com", []string{"webcredentials:*.example.com"}, "shop.example.com"},
+		{"other.com:8443", []string{"applinks:*.example.com"}, "other.com:8443"},
+	}
+	for _, tt := range tests {
+		if got := AASAHost([]models.XcodeTarget{app("MyApp", tt.domains, nil)}, tt.host); got != tt.want {
+			t.Errorf("AASAHost(%v, %q) = %q, want %q", tt.domains, tt.host, got, tt.want)
+		}
+	}
+}

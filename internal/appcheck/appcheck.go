@@ -38,6 +38,7 @@ func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, co
 	}
 	report.XcodeProject = proj
 	report.Checks = checkIOS(proj, link, targetFilter)
+	report.CheckedTargets, _ = selectTargets(proj.Targets, targetFilter)
 
 	for _, c := range report.Checks {
 		report.Summary.Total++
@@ -539,6 +540,34 @@ func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// AASAHost returns the host iOS loads the AASA file from for a link to host. It is
+// host itself, unless the targets cover it only by a wildcard: the file for
+// "applinks:*.example.com" is served by example.com.
+func AASAHost(targets []models.XcodeTarget, host string) string {
+	hostname, _ := splitHostPort(host)
+	wildcard := ""
+	for _, t := range targets {
+		for _, d := range t.AssociatedDomains {
+			matched, _ := domainMatchesHost([]string{d}, hostname, "applinks")
+			if !matched {
+				continue
+			}
+			pattern, _, _ := strings.Cut(strings.TrimPrefix(d, "applinks:"), "?")
+			base, isWildcard := strings.CutPrefix(pattern, "*.")
+			if !isWildcard {
+				return host
+			}
+			if wildcard == "" {
+				wildcard = base
+			}
+		}
+	}
+	if wildcard != "" {
+		return wildcard
+	}
+	return host
 }
 
 // applinksWithPort returns an "applinks:host:port" entry without its port, or false

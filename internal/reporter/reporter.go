@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/space-code/linkctl/internal/debug"
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/validator"
 	"github.com/space-code/linkctl/pkg/iostreams"
@@ -217,6 +218,29 @@ func PrintValidationResult(w io.Writer, cs *iostreams.ColorScheme, result *valid
 		fmt.Fprintf(w, "Validation passed with warnings.\n\n")
 	} else {
 		fmt.Fprintf(w, "Validation passed.\n\n")
+	}
+}
+
+func PrintDebugReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Report) {
+	PrintLinkInfo(w, cs, report.App.Link)
+	PrintAppCheckReport(w, cs, report.App)
+
+	if report.Server == nil {
+		fmt.Fprintf(w, "  %s  Custom schemes need no server configuration.\n\n", StatusIcon(cs, models.StatusInfo))
+	} else {
+		PrintValidationResult(w, cs, report.Server)
+	}
+
+	if len(report.Match) > 0 {
+		fmt.Fprint(w, " 🔁 APP AND SERVER MATCH\n\n")
+		printChecks(w, cs, report.Match)
+		fmt.Fprintln(w)
+	}
+
+	if report.OK {
+		fmt.Fprintf(w, "  %s  No errors found for this link.\n\n", cs.Green("✅"))
+	} else {
+		fmt.Fprintf(w, "  %s  The link may not open the app, see the errors above.\n\n", cs.Red("✗"))
 	}
 }
 

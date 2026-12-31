@@ -25,13 +25,15 @@ type Issue struct {
 }
 
 type Result struct {
-	URL        string  `json:"url"`
-	Domain     string  `json:"domain"`
-	FileType   string  `json:"file_type,omitempty"`
-	ConfigURL  string  `json:"config_url,omitempty"`
-	StatusCode int     `json:"status_code,omitempty"`
-	Issues     []Issue `json:"issues"`
-	Valid      bool    `json:"valid"`
+	URL        string `json:"url"`
+	Domain     string `json:"domain"`
+	FileType   string `json:"file_type,omitempty"`
+	ConfigURL  string `json:"config_url,omitempty"`
+	StatusCode int    `json:"status_code,omitempty"`
+	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
+	AppIDs []string `json:"app_ids,omitempty"`
+	Issues []Issue  `json:"issues"`
+	Valid  bool     `json:"valid"`
 }
 
 func (r *Result) HasErrors() bool {
@@ -235,6 +237,8 @@ func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
 			}
 		}
 	}
+
+	res.AppIDs = append(res.AppIDs, appIDs...)
 
 	if len(appIDs) == 0 {
 		res.Issues = append(res.Issues, Issue{
