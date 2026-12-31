@@ -1,13 +1,19 @@
 package appcheck
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/pbxproj"
 )
+
+// ErrAndroidNotSupported is returned for Android projects. Reporting an error is
+// deliberate: an empty report would look like a passing one.
+var ErrAndroidNotSupported = errors.New("Android projects are not supported yet, only iOS (.xcodeproj)")
 
 func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, configuration string) (*models.AppCheckReport, error) {
 	report := &models.AppCheckReport{
@@ -19,17 +25,17 @@ func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, co
 	if err != nil {
 		return nil, err
 	}
+	if platform == "android" {
+		return nil, ErrAndroidNotSupported
+	}
 	report.Platform = platform
 
-	switch platform {
-	case "ios":
-		proj, err := pbxproj.ParseXcodeProject(projectPath, configuration)
-		if err != nil {
-			return nil, err
-		}
-		report.XcodeProject = proj
-		report.Checks = checkIOS(proj, link, targetFilter)
+	proj, err := pbxproj.ParseXcodeProject(projectPath, configuration)
+	if err != nil {
+		return nil, err
 	}
+	report.XcodeProject = proj
+	report.Checks = checkIOS(proj, link, targetFilter)
 
 	for _, c := range report.Checks {
 		report.Summary.Total++
@@ -55,56 +61,57 @@ func ScanProject(projectPath string) (*models.ProjectScan, error) {
 		return nil, err
 	}
 
+	if platform == "android" {
+		return nil, ErrAndroidNotSupported
+	}
+
 	scan := &models.ProjectScan{
 		ProjectPath: projectPath,
 		Platform:    platform,
 	}
 
-	switch platform {
-	case "ios":
-		proj, err := pbxproj.ParseXcodeProject(projectPath, "")
-		if err != nil {
-			return nil, err
+	proj, err := pbxproj.ParseXcodeProject(projectPath, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range proj.Targets {
+		ts := models.TargetSummary{
+			Name:              t.Name,
+			AssociatedDomains: t.AssociatedDomains,
+			EntitlementsPath:  t.EntitlementsPath,
+			InfoPlistPath:     t.InfoPlistPath,
 		}
-		for _, t := range proj.Targets {
-			ts := models.TargetSummary{
-				Name:              t.Name,
-				AssociatedDomains: t.AssociatedDomains,
-				EntitlementsPath:  t.EntitlementsPath,
-				InfoPlistPath:     t.InfoPlistPath,
-			}
-			for _, us := range t.URLSchemes {
-				ts.URLSchemes = append(ts.URLSchemes, us.Schemes...)
-			}
-			scan.Targets = append(scan.Targets, ts)
+		for _, us := range t.URLSchemes {
+			ts.URLSchemes = append(ts.URLSchemes, us.Schemes...)
+		}
+		scan.Targets = append(scan.Targets, ts)
 
-			for _, domain := range t.AssociatedDomains {
-				if strings.HasPrefix(domain, "applinks:") {
-					host := strings.TrimPrefix(domain, "applinks:")
-					host = strings.SplitN(host, "?", 2)[0]
-					scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
-						Pattern:  fmt.Sprintf("https://%s/**", host),
-						Target:   t.Name,
-						LinkType: "Universal Link",
-					})
-				} else if strings.HasPrefix(domain, "https://") || strings.HasPrefix(domain, "http://") {
-					// Malformed entry — full URL instead of "applinks:host".
-					// Include it so the user sees it, marked as misconfigured.
-					scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
-						Pattern:  domain,
-						Target:   t.Name,
-						LinkType: "⚠ Bad Format (missing applinks: prefix)",
-					})
-				}
+		for _, domain := range t.AssociatedDomains {
+			if strings.HasPrefix(domain, "applinks:") {
+				host := strings.TrimPrefix(domain, "applinks:")
+				host = strings.SplitN(host, "?", 2)[0]
+				scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
+					Pattern:  fmt.Sprintf("https://%s/**", host),
+					Target:   t.Name,
+					LinkType: "Universal Link",
+				})
+			} else if strings.HasPrefix(domain, "https://") || strings.HasPrefix(domain, "http://") {
+				// Malformed entry — full URL instead of "applinks:host".
+				// Include it so the user sees it, marked as misconfigured.
+				scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
+					Pattern:  domain,
+					Target:   t.Name,
+					LinkType: "⚠ Bad Format (missing applinks: prefix)",
+				})
 			}
-			for _, us := range t.URLSchemes {
-				for _, s := range us.Schemes {
-					scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
-						Pattern:  fmt.Sprintf("%s://**", s),
-						Target:   t.Name,
-						LinkType: "Custom Scheme",
-					})
-				}
+		}
+		for _, us := range t.URLSchemes {
+			for _, s := range us.Schemes {
+				scan.RegisteredLinks = append(scan.RegisteredLinks, models.RegisteredLink{
+					Pattern:  fmt.Sprintf("%s://**", s),
+					Target:   t.Name,
+					LinkType: "Custom Scheme",
+				})
 			}
 		}
 	}
@@ -382,36 +389,35 @@ func detectPlatform(path string) (string, error) {
 		"build.gradle":        true,
 		"build.gradle.kts":    true,
 		"settings.gradle":     true,
+		"settings.gradle.kts": true,
 	}
 
+	// The directory itself plus one level deeper.
+	names := entries
 	for _, e := range entries {
-		if strings.HasSuffix(e, ".xcodeproj") {
-			return "ios", nil
-		}
-		if androidFiles[e] {
-			return "android", nil
-		}
-	}
-
-	// One level deeper.
-	for _, e := range entries {
-		sub, err := readDirNames(path + "/" + e)
+		sub, err := readDirNames(filepath.Join(path, e))
 		if err != nil {
 			continue
 		}
-		for _, se := range sub {
-			if strings.HasSuffix(se, ".xcodeproj") {
-				return "ios", nil
-			}
-			if androidFiles[se] {
-				return "android", nil
-			}
+		names = append(names, sub...)
+	}
+
+	// iOS wins in cross-platform repos (React Native, Flutter) that hold both
+	// ios/ and android/, because it is the only supported platform.
+	android := false
+	for _, n := range names {
+		if strings.HasSuffix(n, ".xcodeproj") {
+			return "ios", nil
 		}
+		android = android || androidFiles[n]
+	}
+	if android {
+		return "android", nil
 	}
 
 	return "", fmt.Errorf(
 		"could not detect platform in %q\n"+
-			"Point to a directory containing .xcodeproj (iOS) or AndroidManifest.xml / build.gradle (Android)",
+			"Point to an .xcodeproj or a directory containing one",
 		path,
 	)
 }

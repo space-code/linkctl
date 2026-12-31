@@ -3,10 +3,12 @@ package check_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/space-code/linkctl/internal/appcheck"
 	"github.com/space-code/linkctl/pkg/cmd/check"
 	"github.com/space-code/linkctl/pkg/cmdutil"
 	"github.com/space-code/linkctl/pkg/iostreams"
@@ -202,34 +204,21 @@ func TestCheckCmd_InvalidLink(t *testing.T) {
 	}
 }
 
-func TestCheckCmd_AndroidProject(t *testing.T) {
+func TestCheckCmd_AndroidProject_NotSupported(t *testing.T) {
 	f, stdout := newFactory(t)
 
-	// Create dummy android project (just Manifest)
-	tmpDir, err := os.MkdirTemp("", "linkctl-android-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	err = os.WriteFile(filepath.Join(tmpDir, "AndroidManifest.xml"), []byte("<manifest></manifest>"), 0o644)
-	if err != nil {
+	tmpDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmpDir, "AndroidManifest.xml"), []byte("<manifest></manifest>"), 0o644); err != nil {
 		t.Fatalf("failed to write manifest: %v", err)
 	}
 
 	cmd := check.NewCmdCheck(f)
 	cmd.SetArgs([]string{"https://example.com/profile", "--project", tmpDir, "--json"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err := cmd.Execute(); !errors.Is(err, appcheck.ErrAndroidNotSupported) {
+		t.Fatalf("expected ErrAndroidNotSupported, got: %v", err)
 	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		t.Fatalf("output is not valid JSON: %v\ngot: %s", err, stdout.String())
-	}
-
-	if result["platform"] != "android" {
-		t.Errorf("expected platform 'android', got '%v'", result["platform"])
+	if stdout.Len() != 0 {
+		t.Errorf("expected no report for an unsupported project, got: %s", stdout.String())
 	}
 }
 
