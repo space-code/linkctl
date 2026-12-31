@@ -12,10 +12,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/space-code/linkctl/internal/build"
 	"github.com/space-code/linkctl/internal/parser"
 )
 
-const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
+const (
+	maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
+	maxRedirects     = 5
+)
+
+const (
+	wellKnownPath = "/.well-known/apple-app-site-association"
+	oldPath       = "/apple-app-site-association"
+)
+
+// CDNHost serves the copies of AASA files that devices use.
+const CDNHost = "app-site-association.cdn-apple.com"
 
 var appIDRegex = regexp.MustCompile(`^[A-Z0-9]{10}\.[a-zA-Z0-9_.-]+$`)
 
@@ -35,6 +47,8 @@ type Result struct {
 	FileType   string `json:"file_type,omitempty"`
 	ConfigURL  string `json:"config_url,omitempty"`
 	StatusCode int    `json:"status_code,omitempty"`
+	// RedirectedTo is the URL the file was read from, if ConfigURL redirects.
+	RedirectedTo string `json:"redirected_to,omitempty"`
 	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
 	AppIDs []string `json:"app_ids,omitempty"`
 	Issues []Issue  `json:"issues"`
@@ -51,6 +65,15 @@ func (r *Result) HasErrors() bool {
 		}
 	}
 	return false
+}
+
+func (r *Result) firstError() string {
+	for _, issue := range r.Issues {
+		if issue.Level == "error" {
+			return issue.Message
+		}
+	}
+	return ""
 }
 
 // ValidateDeepLink checks the server-side configuration for a link. A nil transport
@@ -75,35 +98,74 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 		}, nil
 	}
 
-	result := &Result{
-		URL:    rawURL,
-		Domain: parsedURL.Hostname(),
-		Valid:  true,
-	}
-
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
 	// iOS fetches the file over HTTPS only, whatever the scheme of the link is. The
 	// port of an http link belongs to another service.
 	host := parsedURL.Host
 	if parsedURL.Scheme == "http" {
 		host = strings.TrimSuffix(host, ":"+parsedURL.Port())
 	}
-	aasaURL := url.URL{Scheme: "https", Host: host, Path: "/.well-known/apple-app-site-association"}
-	checkAASA(client, aasaURL.String(), result)
+	client := newClient(transport)
+	check := func(path string) *Result {
+		aasaURL := url.URL{Scheme: "https", Host: host, Path: path}
+		result := &Result{URL: rawURL, Domain: parsedURL.Hostname(), ConfigURL: aasaURL.String()}
+		checkAASA(client, result.ConfigURL, result)
+		result.Valid = !result.HasErrors()
+		return result
+	}
 
-	result.Valid = !result.HasErrors()
+	result := check(wellKnownPath)
+	if result.Valid || result.StatusCode == 0 || result.StatusCode == http.StatusOK && result.RedirectedTo == "" {
+		return result, nil
+	}
+	// Apple also accepts a file at the old location when there is none at the main one, or
+	// when that redirects to something else, such as a page (wikipedia.org does it). A
+	// broken file there is not reported: many sites answer any path with an HTML page.
+	if old := check(oldPath); old.Valid {
+		old.Issues = append(old.Issues, Issue{
+			Level: "warning",
+			Message: fmt.Sprintf("AASA is served only at the old location %s, move it to %s. The problem there: %s",
+				oldPath, wellKnownPath, result.firstError()),
+		})
+		return old, nil
+	}
 	return result, nil
 }
 
+// CheckCDN checks the copy of the AASA file of host on Apple's CDN, where devices load
+// the file from since iOS 14. StatusCode is 404 when the CDN has no copy and 0 when there
+// was no response. A nil transport means http.DefaultTransport.
+func CheckCDN(host string, transport http.RoundTripper) *Result {
+	cdnURL := url.URL{Scheme: "https", Host: CDNHost, Path: "/a/v1/" + host}
+	result := &Result{URL: cdnURL.String(), Domain: host}
+	checkAASA(newClient(transport), result.URL, result)
+	result.Valid = !result.HasErrors()
+	return result
+}
+
+func newClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		// Apple's documentation does not allow redirects, but its CDN follows them.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) > maxRedirects {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+}
+
 func checkAASA(client *http.Client, targetURL string, res *Result) {
-	resp, err := client.Get(targetURL)
+	req, err := http.NewRequest(http.MethodGet, targetURL, http.NoBody)
+	if err != nil {
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: fmt.Sprintf("Failed to fetch AASA: %v", err)})
+		return
+	}
+	// Some sites block the default User-Agent of Go or never answer to it.
+	req.Header.Set("User-Agent", "linkctl/"+build.Version)
+
+	resp, err := client.Do(req)
 	if err != nil {
 		message := fmt.Sprintf("Failed to fetch AASA: %v", err)
 		var certErr *tls.CertificateVerificationError
@@ -114,21 +176,32 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		return
 	}
 	defer resp.Body.Close()
+	res.StatusCode = resp.StatusCode
 
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("AASA endpoint redirected with status %d (Apple requires direct 200 OK without redirects)", resp.StatusCode),
+			Level: "error",
+			Message: fmt.Sprintf("AASA endpoint redirected with status %d to '%s', which cannot be used (Apple requires direct 200 OK over HTTPS)",
+				resp.StatusCode, resp.Header.Get("Location")),
 		})
 		return
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("AASA HTTP status %d (expected 200)", resp.StatusCode),
-		})
+		message := fmt.Sprintf("AASA HTTP status %d (expected 200)", resp.StatusCode)
+		if reason := resp.Header.Get("Apple-Failure-Reason"); reason != "" { // set by Apple's CDN
+			message += ": " + reason
+		}
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: message})
 		return
+	}
+
+	if resp.Request != nil && resp.Request.URL.String() != targetURL {
+		res.RedirectedTo = resp.Request.URL.String()
+		res.Issues = append(res.Issues, Issue{
+			Level:   "warning",
+			Message: fmt.Sprintf("AASA is redirected to %s. Apple requires a file without redirects, although its CDN follows them", res.RedirectedTo),
+		})
 	}
 
 	contentType := resp.Header.Get("Content-Type")

@@ -217,3 +217,21 @@ func TestAASAHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestUsesCDN(t *testing.T) {
+	tests := []struct {
+		domains []string
+		want    bool
+	}{
+		{[]string{"applinks:example.com"}, true},
+		{[]string{"applinks:example.com?mode=developer"}, false},
+		{[]string{"applinks:example.com?mode=developer", "applinks:example.com"}, true},
+		{[]string{"applinks:example.com?mode=managed", "applinks:other.com"}, false},
+		{[]string{"applinks:other.com?mode=developer"}, true},
+	}
+	for _, tt := range tests {
+		if got := UsesCDN(app("MyApp", tt.domains, nil), "example.com:443"); got != tt.want {
+			t.Errorf("UsesCDN(%v) = %v, want %v", tt.domains, got, tt.want)
+		}
+	}
+}

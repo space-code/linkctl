@@ -3,6 +3,7 @@ package reporter
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -238,7 +239,14 @@ func PrintDebugReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Repo
 		fmt.Fprintln(w)
 	}
 
-	if report.OK {
+	warned := slices.ContainsFunc(report.Match, func(r models.ValidationResult) bool {
+		return r.Status == models.StatusWarning
+	}) || slices.ContainsFunc(report.Servers, func(s *validator.Result) bool {
+		return slices.ContainsFunc(s.Issues, func(i validator.Issue) bool { return i.Level == "warning" })
+	})
+	if report.OK && warned {
+		fmt.Fprintf(w, "  %s  The link should open the app, but see the warnings above.\n\n", cs.Yellow("⚠"))
+	} else if report.OK {
 		fmt.Fprintf(w, "  %s  The link should open the app.\n\n", cs.Green("✅"))
 	} else {
 		fmt.Fprintf(w, "  %s  The link may not open the app, see the problems above.\n\n", cs.Red("✗"))

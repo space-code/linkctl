@@ -61,7 +61,7 @@ func TestDebugCmd_JSON(t *testing.T) {
 		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
 	}
 	if !got.OK || !got.App.Summary.OK || len(got.Servers) != 1 || !got.Servers[0].Valid || len(got.Servers[0].AppIDs) != 1 ||
-		len(got.Match) != 2 || got.Match[0].Status != "PASS" || got.Match[1].Status != "PASS" {
+		len(got.Match) != 3 || got.Match[0].Status != "PASS" || got.Match[1].Status != "PASS" || got.Match[2].Status != "PASS" {
 		t.Errorf("unexpected report: %s", stdout)
 	}
 }
