@@ -43,7 +43,9 @@ func (r *Result) HasErrors() bool {
 	return false
 }
 
-func ValidateDeepLink(rawURL string) (*Result, error) {
+// ValidateDeepLink checks the server-side configuration for a link. A nil transport
+// means http.DefaultTransport.
+func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, error) {
 	link, err := parser.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid link: %w", err)
@@ -70,17 +72,21 @@ func ValidateDeepLink(rawURL string) (*Result, error) {
 	}
 
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Transport: transport,
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 
-	scheme := parsedURL.Scheme
+	// iOS fetches the file over HTTPS only, whatever the scheme of the link is. The
+	// port of an http link belongs to another service.
 	host := parsedURL.Host
-
-	aasaURL := fmt.Sprintf("%s://%s/.well-known/apple-app-site-association", scheme, host)
-	checkAASA(client, aasaURL, result)
+	if parsedURL.Scheme == "http" {
+		host = strings.TrimSuffix(host, ":"+parsedURL.Port())
+	}
+	aasaURL := url.URL{Scheme: "https", Host: host, Path: "/.well-known/apple-app-site-association"}
+	checkAASA(client, aasaURL.String(), result)
 
 	result.Valid = !result.HasErrors()
 	return result, nil
@@ -152,8 +158,8 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 	applinksRaw, ok := aasaContent["applinks"]
 	if !ok {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "warning",
-			Message: "AASA JSON does not contain 'applinks' key",
+			Level:   "error",
+			Message: "AASA JSON does not contain 'applinks' key, no universal link can open the app",
 		})
 		return
 	}
@@ -206,8 +212,8 @@ func validateAASAApplinksDetails(applinks map[string]interface{}, res *Result) {
 
 	if len(detailsList) == 0 {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "warning",
-			Message: "'details' array in AASA is empty",
+			Level:   "error",
+			Message: "'details' in AASA lists no apps, no universal link can open the app",
 		})
 		return
 	}
