@@ -2,20 +2,41 @@ package simulator
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 )
 
-type simctlDevice struct {
+// Runner executes xcrun with the given arguments and returns its stdout.
+// Tests replace it to work without Xcode or a running simulator.
+type Runner func(args ...string) ([]byte, error)
+
+// Xcrun is the Runner backed by the real tool. Its errors include stderr.
+func Xcrun(args ...string) ([]byte, error) {
+	out, err := exec.Command("xcrun", args...).Output() //nolint:gosec // no shell involved
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+	}
+	return out, err
+}
+
+// Device is an iOS simulator as reported by simctl.
+type Device struct {
 	UDID        string `json:"udid"`
 	Name        string `json:"name"`
 	State       string `json:"state"`
 	IsAvailable bool   `json:"isAvailable"`
 }
 
+func (d Device) String() string {
+	return fmt.Sprintf("%s (%s)", d.Name, d.UDID)
+}
+
 type simctlOutput struct {
-	Devices map[string][]simctlDevice `json:"devices"`
+	Devices map[string][]Device `json:"devices"`
 }
 
 func CheckToolsAvailable() map[string]bool {
@@ -27,30 +48,26 @@ func CheckToolsAvailable() map[string]bool {
 	return available
 }
 
+// ListIOSDevices returns printable names of the booted simulators.
 func ListIOSDevices() ([]string, error) {
-	out, err := exec.Command("xcrun", "simctl", "list", "devices", "booted", "--json").Output()
+	devices, err := BootedDevices(Xcrun)
 	if err != nil {
-		return nil, fmt.Errorf("xcrun simctl failed: %w", err)
-	}
-
-	var payload simctlOutput
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return nil, fmt.Errorf("failed to parse simctl JSON: %w", err)
+		return nil, err
 	}
 
 	var names []string
-	for _, devices := range payload.Devices {
-		for _, d := range devices {
-			if strings.EqualFold(d.State, "Booted") && d.IsAvailable {
-				names = append(names, fmt.Sprintf("%s (%s)", d.Name, d.UDID))
-			}
-		}
+	for _, d := range devices {
+		names = append(names, d.String())
 	}
 	return names, nil
 }
 
-func GetBootedIOSDevices() ([]simctlDevice, error) {
-	out, err := exec.Command("xcrun", "simctl", "list", "devices", "booted", "--json").Output()
+// BootedDevices returns the booted simulators sorted by name.
+func BootedDevices(run Runner) ([]Device, error) {
+	out, err := run("simctl", "list", "devices", "booted", "--json")
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, errors.New("xcrun not found: iOS simulators require macOS with Xcode installed")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("xcrun simctl failed: %w", err)
 	}
@@ -60,13 +77,61 @@ func GetBootedIOSDevices() ([]simctlDevice, error) {
 		return nil, fmt.Errorf("failed to parse simctl JSON: %w", err)
 	}
 
-	var devices []simctlDevice
-	for _, devices := range payload.Devices {
-		for _, d := range devices {
+	var booted []Device
+	for _, runtimeDevices := range payload.Devices {
+		for _, d := range runtimeDevices {
 			if strings.EqualFold(d.State, "Booted") && d.IsAvailable {
-				devices = append(devices, d)
+				booted = append(booted, d)
 			}
 		}
 	}
-	return devices, nil
+	sort.Slice(booted, func(i, j int) bool { return booted[i].String() < booted[j].String() })
+	return booted, nil
+}
+
+// SelectDevice picks the simulator matching the name or UDID in filter. With an
+// empty filter it returns the only device and refuses to guess between several.
+func SelectDevice(devices []Device, filter string) (Device, error) {
+	if len(devices) == 0 {
+		return Device{}, errors.New("no booted iOS simulators, start one in Simulator.app or with 'xcrun simctl boot <device>'")
+	}
+
+	matches := devices
+	if filter != "" {
+		matches = nil
+		for _, d := range devices {
+			if strings.EqualFold(d.UDID, filter) || strings.EqualFold(d.Name, filter) {
+				matches = append(matches, d)
+			}
+		}
+	}
+
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		return Device{}, fmt.Errorf("simulator %q is not booted, booted simulators:%s", filter, bulletList(devices))
+	default:
+		return Device{}, fmt.Errorf("several simulators match, choose one with --device <udid>:%s", bulletList(matches))
+	}
+}
+
+// ErrNoHandler means that the simulator has no app for the link's scheme.
+var ErrNoHandler = errors.New("no app installed on the simulator handles this link")
+
+// OpenURL asks the simulator to open link, as if the user had tapped it.
+func OpenURL(run Runner, udid, link string) error {
+	_, err := run("simctl", "openurl", udid, link)
+	if err != nil && strings.Contains(err.Error(), "LSApplicationWorkspaceErrorDomain error 115") {
+		return ErrNoHandler
+	}
+	return err
+}
+
+func bulletList(devices []Device) string {
+	var b strings.Builder
+	for _, d := range devices {
+		b.WriteString("\n  " + d.String())
+	}
+	return b.String()
 }
