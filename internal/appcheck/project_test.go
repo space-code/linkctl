@@ -15,7 +15,7 @@ func TestDomains(t *testing.T) {
 	got, credentials, problems := Domains(app("MyApp", []string{
 		"applinks:example.com", "applinks:*.example.com?mode=developer", "applinks:example.com",
 		"applinks:*.other.com", "applinks:dev.example.com?mode=developer",
-		"webcredentials:example.com", "webcredentials:*.example.com?mode=developer", "appclips:example.com", "activitycontinuation:example.com",
+		"webcredentials:example.com", "webcredentials:*.example.com?mode=developer", "appclips:example.com", "activitycontinuation:example.com", "authsrv:example.com",
 	}, nil))
 	want := []LinkDomain{
 		{Host: "example.com", Entries: []string{"example.com", "*.example.com"}, UsesCDN: true},
@@ -39,8 +39,9 @@ func TestDomains_Problems(t *testing.T) {
 		status models.Status
 		text   string
 	}{
-		"example.com":                     {models.StatusFail, "no service prefix"},
-		"https://example.com":             {models.StatusFail, "no service prefix"},
+		"applink:example.com":             {models.StatusFail, "known service"},
+		"example.com":                     {models.StatusFail, "known service"},
+		"https://example.com":             {models.StatusFail, "known service"},
 		"applinks:example.com:8443":       {models.StatusFail, "Change to 'applinks:example.com'"},
 		"webcredentials:example.com:8443": {models.StatusFail, "Change to 'webcredentials:example.com'"},
 		"webcredentials:example.com/":     {models.StatusFail, "Use 'webcredentials:example.com'"},

@@ -263,3 +263,26 @@ func TestValidateDeepLink_WebCredentialsAtOldLocation(t *testing.T) {
 		t.Errorf("file issues = %+v, want only the warning about the old location", issues)
 	}
 }
+
+// A redirected file that has nothing for universal links is still the file iOS uses.
+func TestValidateDeepLink_RedirectedWebCredentials(t *testing.T) {
+	res, err := validator.ValidateDeepLink("https://example.com/", roundTripper(func(r *http.Request) (*http.Response, error) {
+		res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: http.NoBody, Request: r}
+		switch {
+		case r.URL.Host == "example.com":
+			res.StatusCode = http.StatusMovedPermanently
+			res.Header.Set("Location", "https://www.example.com"+r.URL.Path)
+		case r.URL.Path == "/apple-app-site-association":
+			res.Body = io.NopCloser(strings.NewReader(`{"webcredentials": {"apps": ["ABCDE12345.com.example.old"]}}`))
+		default:
+			res.Body = io.NopCloser(strings.NewReader(`{"webcredentials": {"apps": ["ABCDE12345.com.example.app"]}}`))
+		}
+		return res, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(res.WebCredentials) != "[ABCDE12345.com.example.app]" || !strings.HasSuffix(res.ConfigURL, "/.well-known/apple-app-site-association") {
+		t.Errorf("read %v from %s", res.WebCredentials, res.ConfigURL)
+	}
+}

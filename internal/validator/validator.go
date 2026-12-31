@@ -130,6 +130,10 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 	if result.Valid || result.StatusCode == 0 || result.StatusCode == http.StatusOK && result.RedirectedTo == "" {
 		return result, nil
 	}
+	// The file was read, it only has nothing for universal links.
+	if !slices.ContainsFunc(result.FileIssues(), func(i Issue) bool { return i.Level == "error" }) {
+		return result, nil
+	}
 	// Apple also accepts a file at the old location when there is none at the main one, or
 	// when that redirects to something else, such as a page (wikipedia.org does it). A
 	// broken file there is not reported: many sites answer any path with an HTML page.

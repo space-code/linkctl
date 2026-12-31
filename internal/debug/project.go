@@ -42,6 +42,8 @@ type DomainReport struct {
 	Excluded []string                  `json:"excluded,omitempty"`
 	Checks   []models.ValidationResult `json:"checks"`
 	OK       bool                      `json:"ok"`
+
+	excludesRest bool // see validator.AppRuleSet
 }
 
 // RunProject checks all domains and schemes that the project registers. A nil transport
@@ -62,7 +64,7 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 	report := &ProjectReport{Targets: make([]TargetReport, len(targets)), OK: true}
 	var hosts, cdnHosts []string
 	schemeOwners := map[string][]string{}
-	registered := false
+	registered, broken := false, false
 
 	for i, target := range targets {
 		links, shared, problems := appcheck.Domains(target)
@@ -83,6 +85,7 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 				schemeOwners[key] = append(schemeOwners[key], target.Name)
 			}
 		}
+		broken = broken || hasFailures(report.Targets[i].Checks)
 		registered = registered || len(links) > 0 || len(shared) > 0 || len(schemes) > 0
 	}
 
@@ -113,10 +116,12 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 				})
 			}
 		}
-		if len(t.Schemes) == 0 && len(t.Checks) == 0 && len(domains[i]) == 0 && len(credentials[i]) == 0 {
-			t.Checks = append(t.Checks, models.ValidationResult{
-				Check: "Deep Links", Status: models.StatusInfo, Message: "The target registers no domains or custom schemes",
-			})
+		if len(t.Schemes) == 0 && len(domains[i]) == 0 && len(credentials[i]) == 0 && !hasFailures(t.Checks) {
+			result := nothingToCheck(target)
+			if !registered && !broken {
+				result.Status = models.StatusFail // otherwise CI would pass without checking anything
+			}
+			t.Checks = append(t.Checks, result)
 		}
 
 		cdnCopy := func(d appcheck.LinkDomain) *validator.Result {
@@ -130,6 +135,8 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 		}
 		excuseCovered(t.Domains, domains[i])
 		for _, d := range credentials[i] {
+			// A failure stays one when a wildcard covers the domain: unlike for links, it is
+			// not known whether iOS uses the file of the wildcard then.
 			t.WebCredentials = append(t.WebCredentials, checkCredentials(target, d, servers[d.Host], cdnCopy(d)))
 		}
 
@@ -138,6 +145,18 @@ func checkProject(targets []models.XcodeTarget, transport http.RoundTripper) *Pr
 	}
 	report.OK = report.OK && registered
 	return report
+}
+
+// nothingToCheck explains why target has neither domains nor schemes to check.
+func nothingToCheck(target models.XcodeTarget) models.ValidationResult {
+	result := models.ValidationResult{
+		Check: "Deep Links", Status: models.StatusInfo, Message: "The target registers no domains or custom schemes",
+	}
+	if len(target.AssociatedDomains) > 0 {
+		result.Message = "No associated domain of the target was checked: " + summarize(target.AssociatedDomains)
+		result.Detail = "Only 'applinks' and 'webcredentials' domains with a known value are checked"
+	}
+	return result
 }
 
 // checkServer checks the AASA file on host. A host that is not valid in a URL is
@@ -182,14 +201,16 @@ func checkDomain(target models.XcodeTarget, domain appcheck.LinkDomain, server, 
 	report.Checks = fileChecks(server.Issues)
 
 	var rules validator.AppRuleSet
+	var appIDs []string
 	if len(server.AppIDs) > 0 {
-		result, appIDs := matchApp(target, domain.Host, "applinks.details", server.AppIDs)
+		var result models.ValidationResult
+		result, appIDs = matchApp(target, domain.Host, "applinks.details", server.AppIDs)
 		result.Check = "App ID"
 		report.Checks = append(report.Checks, result)
 
 		if len(appIDs) > 0 {
 			rules = rulesFor(server, appIDs)
-			report.Opens, report.Excluded = rules.Opens, rules.Excluded
+			report.Opens, report.Excluded, report.excludesRest = rules.Opens, rules.Excluded, rules.ExcludesRest
 			switch {
 			case len(rules.Opens) > 0:
 				detail := ""
@@ -207,8 +228,9 @@ func checkDomain(target models.XcodeTarget, domain appcheck.LinkDomain, server, 
 
 	report.OK = !hasFailures(report.Checks)
 	switch {
+	case cdn != nil && !resolved(target.BundleID): // reported above, the copy cannot be compared either
 	case cdn != nil:
-		if result := compareDomainWithCDN(target, report.OK, rules, cdn); result != nil {
+		if result := compareDomainWithCDN(target, report.OK, appIDs, &rules, cdn); result != nil {
 			report.Checks = append(report.Checks, *result)
 		}
 	case !domain.UsesCDN && server.RedirectedTo != "":
@@ -238,16 +260,20 @@ func fileChecks(issues []validator.Issue) []models.ValidationResult {
 func checkCredentials(target models.XcodeTarget, domain appcheck.LinkDomain, server, cdn *validator.Result) DomainReport {
 	report := DomainReport{Domain: strings.Join(domain.Entries, ", "), Host: domain.Host}
 	report.Checks = fileChecks(server.FileIssues())
+	var appIDs []string
 	if !hasFailures(report.Checks) {
-		report.Checks = append(report.Checks, matchCredentials(target, "AASA on "+domain.Host, domain.Host, server))
+		var result models.ValidationResult
+		result, appIDs = matchCredentials(target, "AASA on "+domain.Host, domain.Host, server)
+		report.Checks = append(report.Checks, result)
 	}
 	report.OK = !hasFailures(report.Checks)
 
 	switch {
+	case cdn != nil && !resolved(target.BundleID): // as in checkDomain
 	case cdn != nil && !cdnAnswered(cdn):
 		report.Checks = append(report.Checks, *cdnSkipped(cdn))
 	case cdn != nil:
-		if result := compareCredentialsWithCDN(target, report.OK, cdn); result != nil {
+		if result := compareCredentialsWithCDN(target, report.OK, appIDs, cdn); result != nil {
 			report.Checks = append(report.Checks, *result)
 		}
 	case !domain.UsesCDN && server.RedirectedTo != "":
@@ -258,7 +284,8 @@ func checkCredentials(target models.XcodeTarget, domain appcheck.LinkDomain, ser
 }
 
 // matchCredentials checks that file, which was loaded, lists target in "webcredentials".
-func matchCredentials(target models.XcodeTarget, name, host string, file *validator.Result) models.ValidationResult {
+// It also returns the IDs that stand for the target.
+func matchCredentials(target models.XcodeTarget, name, host string, file *validator.Result) (models.ValidationResult, []string) {
 	const section = "webcredentials.apps"
 	if len(file.WebCredentials) == 0 {
 		want, _ := expectedAppID(target)
@@ -267,21 +294,25 @@ func matchCredentials(target models.XcodeTarget, name, host string, file *valida
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("%s lists no apps in '%s'", name, section),
 			Detail:  fmt.Sprintf("Add '%s' to it", want),
-		}
+		}, nil
 	}
-	result, _ := matchApp(target, host, section, file.WebCredentials)
+	result, appIDs := matchApp(target, host, section, file.WebCredentials)
 	result.Check = "App ID"
-	return result
+	return result, appIDs
 }
 
 // compareCredentialsWithCDN compares the result for the server with the copy on Apple's
 // CDN. It returns nil when there is nothing to add.
-func compareCredentialsWithCDN(target models.XcodeTarget, works bool, cdn *validator.Result) *models.ValidationResult {
+func compareCredentialsWithCDN(target models.XcodeTarget, works bool, appIDs []string, cdn *validator.Result) *models.ValidationResult {
 	problem := ""
+	var copied []string
 	if checks := fileChecks(cdn.FileIssues()); hasFailures(checks) {
 		problem = "There is no usable copy: " + firstError(cdn)
-	} else if match := matchCredentials(target, "The copy", "Apple CDN", cdn); match.Status == models.StatusFail {
-		problem = match.Message
+	} else {
+		var match models.ValidationResult
+		if match, copied = matchCredentials(target, "The copy", "Apple CDN", cdn); len(copied) == 0 {
+			problem = match.Message
+		}
 	}
 
 	result := &models.ValidationResult{Check: "Apple CDN", Status: models.StatusWarning}
@@ -294,6 +325,8 @@ func compareCredentialsWithCDN(target models.XcodeTarget, works bool, cdn *valid
 	case problem != "":
 		result.Message = "Devices load AASA from Apple CDN, which does not list the app yet"
 		result.Detail = problem + ". Apple updates its copy within 24 hours"
+	case !shareAppID(appIDs, copied):
+		return otherAppID(appIDs, copied)
 	default:
 		result.Status = models.StatusPass
 		result.Message = "Devices load AASA from Apple CDN, it lists the app too"
@@ -314,7 +347,7 @@ func rulesFor(file *validator.Result, appIDs []string) validator.AppRuleSet {
 
 // compareDomainWithCDN compares the rules for target on the server with those in the copy
 // on Apple's CDN. It returns nil when there is nothing to add.
-func compareDomainWithCDN(target models.XcodeTarget, works bool, rules validator.AppRuleSet, cdn *validator.Result) *models.ValidationResult {
+func compareDomainWithCDN(target models.XcodeTarget, works bool, serverIDs []string, rules *validator.AppRuleSet, cdn *validator.Result) *models.ValidationResult {
 	result := &models.ValidationResult{Check: "Apple CDN", Status: models.StatusWarning}
 	if !cdnAnswered(cdn) {
 		return cdnSkipped(cdn)
@@ -342,9 +375,17 @@ func compareDomainWithCDN(target models.XcodeTarget, works bool, rules validator
 		}
 		result.Message = "Devices load AASA from Apple CDN, where links do not open the app yet"
 		result.Detail = reason + ". Apple updates its copy within 24 hours"
-	case !slices.Equal(rules.Opens, copied.Opens) || !slices.Equal(rules.Excluded, copied.Excluded):
+	case !shareAppID(serverIDs, appIDs):
+		return otherAppID(serverIDs, appIDs)
+	case !rules.Equal(&copied):
 		result.Message = "Devices load AASA from Apple CDN, which still has other rules for the app"
-		result.Detail = "These links open the app there: " + summarize(copied.Opens) + ". Apple updates its copy within 24 hours"
+		difference := "These links open the app there: " + summarize(copied.Opens)
+		if slices.Equal(rules.Opens, copied.Opens) && slices.Equal(rules.Excluded, copied.Excluded) {
+			difference = "The order or the options of the rules differ"
+		} else if len(copied.Opens) == 0 {
+			difference = "The app has no 'components' or 'paths' there"
+		}
+		result.Detail = difference + ". Apple updates its copy within 24 hours"
 	default:
 		result.Status = models.StatusPass
 		result.Message = "Devices load AASA from Apple CDN, it has the same rules for the app"
@@ -353,10 +394,11 @@ func compareDomainWithCDN(target models.XcodeTarget, works bool, rules validator
 }
 
 // excuseCovered turns the failures of an exact domain into warnings when a working
-// wildcard covers it, because iOS uses the rules of the wildcard then.
+// wildcard covers it, because iOS uses the rules of the wildcard then. It does not when
+// the file of the exact domain excludes all links.
 func excuseCovered(reports []DomainReport, domains []appcheck.LinkDomain) {
 	for i := range reports {
-		if reports[i].OK {
+		if reports[i].OK || reports[i].excludesRest {
 			continue
 		}
 		for j := range domains {

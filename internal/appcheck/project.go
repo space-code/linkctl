@@ -49,8 +49,9 @@ func ProjectTargets(projectPath, targetFilter, configuration string) (string, []
 }
 
 // services are the prefixes of associated domains, see Apple's description of the
-// com.apple.developer.associated-domains entitlement.
-var services = []string{"applinks", "webcredentials", "activitycontinuation", "appclips"}
+// com.apple.developer.associated-domains entitlement. "authsrv" is for single sign-on
+// extensions and is not described there.
+var services = []string{"applinks", "webcredentials", "activitycontinuation", "appclips", "authsrv"}
 
 // Domains returns the domains that target registers for universal links ("applinks") and
 // for shared passwords and passkeys ("webcredentials"), and the problems of entries that
@@ -74,7 +75,7 @@ func Domains(target models.XcodeTarget) (links, credentials []LinkDomain, proble
 			domains = &credentials
 		} else if service != "applinks" {
 			if !slices.Contains(services, service) {
-				problem(models.StatusFail, fmt.Sprintf("'%s' has no service prefix", entry),
+				problem(models.StatusFail, fmt.Sprintf("'%s' does not start with a known service", entry),
 					"For universal links use 'applinks:<domain>'")
 			}
 			continue

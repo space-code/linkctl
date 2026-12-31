@@ -142,6 +142,7 @@ type verdict struct {
 	files   []*validator.Result // in the order iOS tries them
 	ok      bool                // nothing failed, including the checks of the files
 	opens   bool                // the rules let the link open the app
+	appIDs  []string            // stand for the target in the file that decided
 }
 
 // evaluate compares target and link with the AASA files from source. The files are
@@ -178,6 +179,7 @@ func evaluate(target models.XcodeTarget, link *models.DeepLink, linkURL *url.URL
 		v.ok = v.ok && file.Valid && !failed
 		if decided {
 			v.opens = !failed
+			_, v.appIDs = matchApp(target, shown, "applinks.details", file.AppIDs)
 			break
 		}
 	}
@@ -195,6 +197,8 @@ func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 	}
 
 	switch {
+	case origin.opens && cdn.opens && !shareAppID(origin.appIDs, cdn.appIDs):
+		return otherAppID(origin.appIDs, cdn.appIDs)
 	case origin.opens && cdn.opens:
 		result.Status = models.StatusPass
 		result.Message = "Devices load AASA from Apple CDN, it gives the same result"
@@ -210,6 +214,21 @@ func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 		return nil // the problem is already reported for the server
 	}
 	return result
+}
+
+// shareAppID reports whether the server and the copy on Apple's CDN list the target under
+// the same app ID. An ID with another prefix belongs to another app.
+func shareAppID(server, cdn []string) bool {
+	return slices.ContainsFunc(server, func(id string) bool { return slices.Contains(cdn, id) })
+}
+
+func otherAppID(server, cdn []string) *models.ValidationResult {
+	return &models.ValidationResult{
+		Check:   "Apple CDN",
+		Status:  models.StatusWarning,
+		Message: fmt.Sprintf("Devices load AASA from Apple CDN, which still lists '%s'", cdn[0]),
+		Detail:  fmt.Sprintf("The server lists '%s'. Apple updates its copy within 24 hours", server[0]),
+	}
 }
 
 // cdnAnswered reports whether Apple's CDN returned a file or the answer that it has none.

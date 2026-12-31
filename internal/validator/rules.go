@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,6 +80,39 @@ type AppRuleSet struct {
 	Opens    []string // links that open the app
 	Excluded []string // links that stay in the browser
 	Defined  bool     // the entries of the app have "components" or "paths"
+	// ExcludesRest means that links which no rule in Opens matches are all excluded, so
+	// iOS does not try the file of a less specific domain for them.
+	ExcludesRest bool
+
+	rules []rule
+}
+
+// Equal reports whether both sets have the same effect, including the order of the rules
+// and their options, which Opens and Excluded do not show.
+func (s *AppRuleSet) Equal(other *AppRuleSet) bool {
+	return s.Defined == other.Defined && slices.EqualFunc(s.rules, other.rules, func(a, b rule) bool {
+		return reflect.DeepEqual(a.normalized(), b.normalized())
+	})
+}
+
+// normalized returns r without what does not affect matching: how it is written and the
+// variables that it does not use.
+func (r *rule) normalized() rule {
+	n := *r
+	n.source, n.variables = "", map[string][]string{}
+	if len(n.queryItems) == 0 {
+		n.queryItems = nil
+	}
+	patterns := append([]string{r.path, r.query, r.fragment}, slices.Collect(maps.Values(r.queryItems))...)
+	for _, pattern := range patterns {
+		for _, name := range variable.FindAllString(pattern, -1) {
+			name = name[2 : len(name)-1]
+			if values, ok := r.variables[name]; ok {
+				n.variables[name] = values
+			}
+		}
+	}
+	return n
 }
 
 // RulesFor returns the rules for appID. Rules after one that matches every link are left
@@ -91,18 +125,23 @@ func (r *Result) RulesFor(appID string) AppRuleSet {
 		}
 		set.Defined = set.Defined || app.defined
 		for _, rule := range app.rules {
+			set.rules = append(set.rules, rule)
 			if rule.exclude {
 				set.Excluded = append(set.Excluded, rule.short())
 			} else {
 				set.Opens = append(set.Opens, rule.short())
 			}
-			if rule.path == "*" && rule.anyQueryAndFragment() {
+			if everyPath.MatchString(rule.path) && rule.anyQueryAndFragment() {
+				set.ExcludesRest = rule.exclude
 				return set
 			}
 		}
 	}
 	return set
 }
+
+// everyPath matches the patterns that match every path, which always starts with a slash.
+var everyPath = regexp.MustCompile(`^/?\*+$`)
 
 func (r *rule) anyQueryAndFragment() bool {
 	return r.query == "*" && r.fragment == "*" && len(r.queryItems) == 0
