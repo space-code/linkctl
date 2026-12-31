@@ -2,6 +2,7 @@ package devices
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/space-code/linkctl/internal/reporter"
 	"github.com/space-code/linkctl/internal/simulator"
@@ -14,6 +15,10 @@ type options struct {
 }
 
 func NewCmdDevices(f *cmdutil.Factory) *cobra.Command {
+	return newCmdDevices(f, simulator.Xcrun)
+}
+
+func newCmdDevices(f *cmdutil.Factory, xcrun simulator.Runner) *cobra.Command {
 	opts := options{}
 
 	cmd := &cobra.Command{
@@ -22,7 +27,7 @@ func NewCmdDevices(f *cmdutil.Factory) *cobra.Command {
 		Long:    "List all currently booted iOS simulators.",
 		Example: `linkctl devices`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return run(f, &opts)
+			return run(f, xcrun, &opts)
 		},
 	}
 
@@ -34,27 +39,32 @@ func NewCmdDevices(f *cmdutil.Factory) *cobra.Command {
 type devicesJSON struct {
 	IOS   []string        `json:"ios"`
 	Tools map[string]bool `json:"tools"`
+	Error string          `json:"error,omitempty"`
 }
 
-func run(f *cmdutil.Factory, opts *options) error {
-	tools := simulator.CheckToolsAvailable()
-	var iosDevices []string
-
-	if tools["xcrun"] {
-		iosDevices, _ = simulator.ListIOSDevices()
+func run(f *cmdutil.Factory, xcrun simulator.Runner, opts *options) error {
+	booted, listErr := simulator.BootedDevices(xcrun)
+	names := make([]string, 0, len(booted))
+	for _, d := range booted {
+		names = append(names, d.String())
 	}
 
 	if opts.asJSON {
+		result := devicesJSON{IOS: names, Tools: simulator.CheckToolsAvailable()}
+		if listErr != nil {
+			result.Error = listErr.Error()
+		}
 		enc := json.NewEncoder(f.IOStreams.Out)
 		enc.SetIndent("", " ")
-		return enc.Encode(devicesJSON{
-			IOS:   iosDevices,
-			Tools: tools,
-		})
+		if err := enc.Encode(result); err != nil {
+			return fmt.Errorf("encoding JSON: %w", err)
+		}
 	}
-
-	w := f.IOStreams.Out
-	cs := f.IOStreams.ColorScheme()
-	reporter.PrintDeviceList(w, cs, "iOS", iosDevices)
+	if listErr != nil {
+		return fmt.Errorf("devices: %w", listErr)
+	}
+	if !opts.asJSON {
+		reporter.PrintDeviceList(f.IOStreams.Out, f.IOStreams.ColorScheme(), "iOS", names)
+	}
 	return nil
 }

@@ -48,20 +48,6 @@ func CheckToolsAvailable() map[string]bool {
 	return available
 }
 
-// ListIOSDevices returns printable names of the booted simulators.
-func ListIOSDevices() ([]string, error) {
-	devices, err := BootedDevices(Xcrun)
-	if err != nil {
-		return nil, err
-	}
-
-	var names []string
-	for _, d := range devices {
-		names = append(names, d.String())
-	}
-	return names, nil
-}
-
 // BootedDevices returns the booted simulators sorted by name.
 func BootedDevices(run Runner) ([]Device, error) {
 	out, err := run("simctl", "list", "devices", "booted", "--json")
