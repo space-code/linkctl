@@ -145,7 +145,10 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 			t.URLSchemes = append(t.URLSchemes, us)
 		}
 		if t.BundleID == "" {
-			t.BundleID = bundleID
+			t.BundleID = expandVars(bundleID, settings)
+			if strings.HasPrefix(t.BundleID, "$") { // e.g. $(PRODUCT_BUNDLE_IDENTIFIER), which is not set
+				t.BundleID = ""
+			}
 		}
 	}
 
@@ -173,12 +176,13 @@ func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configura
 
 	projectRoot := filepath.Dir(proj.Path)
 	settings := serialized.Object{
-		"TARGET_NAME":  target.Name,
-		"TARGETNAME":   target.Name,
-		"PRODUCT_NAME": target.Name,
-		"PROJECT_NAME": proj.Name,
-		"SRCROOT":      projectRoot,
-		"PROJECT_DIR":  projectRoot,
+		"TARGET_NAME":   target.Name,
+		"TARGETNAME":    target.Name,
+		"PRODUCT_NAME":  target.Name,
+		"PROJECT_NAME":  proj.Name,
+		"SRCROOT":       projectRoot,
+		"PROJECT_DIR":   projectRoot,
+		"CONFIGURATION": config,
 	}
 	for _, list := range []xcodeproj.ConfigurationList{proj.Proj.BuildConfigurationList, target.BuildConfigurationList} {
 		if cfg := findConfiguration(list, config); cfg != nil {
@@ -207,6 +211,7 @@ func isWatchOS(settings serialized.Object) bool {
 var (
 	buildVar        = regexp.MustCompile(`\$[({]([^$(){}:]+)(?::([^$(){}]*))?[)}]`)
 	notRFC1034Chars = regexp.MustCompile(`[^a-zA-Z0-9.-]`)
+	notC99Chars     = regexp.MustCompile(`^[0-9]|[^\pL\pN_]`)
 )
 
 // expandVars replaces $(VAR) and ${VAR} with build settings. Variables without a
@@ -216,12 +221,30 @@ func expandVars(s string, settings serialized.Object) string {
 	for range 10 {
 		next := buildVar.ReplaceAllStringFunc(s, func(match string) string {
 			m := buildVar.FindStringSubmatch(match)
-			value, err := settings.String(m[1])
-			if err != nil {
-				return match
+			value, _ := settings.String(m[1])
+			_, known := settings[m[1]]
+			if m[2] != "" {
+				for modifier := range strings.SplitSeq(m[2], ":") {
+					fallback, isDefault := strings.CutPrefix(modifier, "default=")
+					switch {
+					case isDefault && value == "":
+						value, known = fallback, true
+					case isDefault:
+					case modifier == "rfc1034identifier":
+						value = notRFC1034Chars.ReplaceAllString(value, "-")
+					case modifier == "c99extidentifier":
+						value = notC99Chars.ReplaceAllString(value, "_")
+					case modifier == "lower":
+						value = strings.ToLower(value)
+					case modifier == "upper":
+						value = strings.ToUpper(value)
+					default:
+						return match // a wrong guess is worse than an unresolved variable
+					}
+				}
 			}
-			if m[2] == "rfc1034identifier" {
-				value = notRFC1034Chars.ReplaceAllString(value, "-")
+			if !known {
+				return match
 			}
 			return value
 		})
@@ -309,10 +332,7 @@ func parseEntitlements(path string) ([]string, error) {
 }
 
 // parseInfoPlist reads an Info.plist and returns URL schemes + bundle ID.
-//
-// bundleID is "" when the plist contains a build-variable placeholder such as
-// $(PRODUCT_BUNDLE_IDENTIFIER) — the authoritative value comes from pbxproj
-// build settings in that case.
+// Build variables in them are not expanded.
 func parseInfoPlist(path string) ([]models.URLScheme, string, error) {
 	data, err := plistutil.NewPlistDataFromFile(path)
 	if err != nil {
@@ -320,10 +340,6 @@ func parseInfoPlist(path string) ([]models.URLScheme, string, error) {
 	}
 
 	bundleID, _ := data.GetString("CFBundleIdentifier")
-	if strings.HasPrefix(bundleID, "$(") || strings.HasPrefix(bundleID, "${") {
-		bundleID = ""
-	}
-
 	schemes := parseURLTypes(data)
 	return schemes, bundleID, nil
 }

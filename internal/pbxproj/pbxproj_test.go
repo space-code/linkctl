@@ -408,3 +408,38 @@ func TestParseXcodeProject_TrailingSlash(t *testing.T) {
 		t.Errorf("unexpected target: %+v", target)
 	}
 }
+
+func TestParseXcodeProject_ConfigurationVariable(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<string>MyApp.entitlements</string>", "<string>MyApp-$(CONFIGURATION).entitlements</string>")
+	if err := os.Rename(filepath.Join(projDir, "MyApp.entitlements"), filepath.Join(projDir, "MyApp-Release.entitlements")); err != nil {
+		t.Fatal(err)
+	}
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsPath != "MyApp-Release.entitlements" || target.EntitlementsError != "" {
+		t.Errorf("unexpected target: %+v", target)
+	}
+}
+
+func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
+	tests := map[string]string{
+		"com.example.$(PRODUCT_NAME:rfc1034identifier)": "com.example.MyApp",
+		"$(PRODUCT_NAME).app":                           "MyApp.app",
+		"$(PRODUCT_BUNDLE_IDENTIFIER)":                  "",
+	}
+	for raw, want := range tests {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			projDir, cleanup := createMockProject(t)
+			defer cleanup()
+			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>UNUSED</key>")
+			rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>com.example.myapp</string>", "<string>"+raw+"</string>")
+
+			if got := parseRelease(t, projDir).BundleID; got != want {
+				t.Errorf("bundle ID = %q, want %q", got, want)
+			}
+		})
+	}
+}
