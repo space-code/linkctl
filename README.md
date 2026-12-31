@@ -217,22 +217,25 @@ on:
 permissions:
   contents: read
 
+env:
+  LINKCTL_VERSION: v0.1.0
+
 jobs:
   deep-links:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          cache: false
-
       - name: Install linkctl
+        env:
+          BINARY: linkctl-darwin-arm64
         run: |
-          git clone --depth 1 https://github.com/space-code/linkctl.git "$RUNNER_TEMP/linkctl"
-          make -C "$RUNNER_TEMP/linkctl" install INSTALL_PREFIX="$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          url="https://github.com/space-code/linkctl/releases/download/$LINKCTL_VERSION"
+          curl -fsSL --remote-name-all "$url/$BINARY" "$url/checksums.txt"
+          grep " $BINARY\$" checksums.txt | shasum -a 256 -c -
+          install -m 755 "$BINARY" linkctl
+          echo "$PWD" >> "$GITHUB_PATH"
 
       - name: Check the links
         run: |
@@ -240,7 +243,9 @@ jobs:
           linkctl debug "myapp://profile" --project ./MyApp.xcodeproj
 ```
 
-`ubuntu-latest` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).
+Set `LINKCTL_VERSION` to the [release](https://github.com/space-code/linkctl/releases) you want to use.
+
+`ubuntu-latest` with `BINARY: linkctl-linux-amd64` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).
 
 These checks cover the configuration that lets a link open the app. To check which screen the app shows, use UI tests.
 
