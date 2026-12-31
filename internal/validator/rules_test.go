@@ -160,6 +160,9 @@ func TestMatchLink_SameAsSwcutil(t *testing.T) {
 		{"/a", `"paths": ["/a/"]`, true},
 		{"/a", `"paths": ["NOT /a/*", "*"]`, false},
 		{"/a?x=1", `"components": [{"/": "/a/*"}]`, true},
+		{"/abc", `"components": [{"/": "/abc?"}]`, false},
+		{"/abc", `"components": [{"/": "/????"}]`, false},
+		{"/abcd/", `"components": [{"/": "/?????*"}]`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.link+" "+tt.rules, func(t *testing.T) {

@@ -95,14 +95,22 @@ func (r *rule) matches(link *url.URL) bool {
 // matchPath ignores a trailing slash, as iOS does: "/a" and "/a/" match the same rules.
 // It is not documented, see the results of swcutil in the tests.
 func (r *rule) matchPath(path string) bool {
-	if path == "" || path == "/" {
-		return r.matchText(r.path, "/")
+	if path == "" {
+		path = "/"
 	}
-	other, hasSlash := strings.CutSuffix(path, "/")
-	if !hasSlash {
-		other = path + "/"
+	if r.matchText(r.path, path) {
+		return true
 	}
-	return r.matchText(r.path, path) || r.matchText(r.path, other)
+	if path == "/" {
+		return false
+	}
+	if withoutSlash, ok := strings.CutSuffix(path, "/"); ok {
+		return r.matchText(r.path, withoutSlash)
+	}
+	// The slash is dropped from the rule instead of being added to the path, because "?"
+	// does not match a missing slash: "/a" matches "/a/" and "/a/*", but not "/a?".
+	directory, ok := strings.CutSuffix(strings.TrimRight(r.path, "*"), "/")
+	return ok && r.matchText(directory, path)
 }
 
 func (r *rule) matchQuery(rawQuery string) bool {
