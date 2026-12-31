@@ -11,6 +11,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/appcheck"
 	"github.com/space-code/linkctl/internal/models"
+	"github.com/space-code/linkctl/internal/pbxproj"
 	"github.com/space-code/linkctl/internal/validator"
 )
 
@@ -35,11 +36,12 @@ type Options struct {
 	Project       string
 	Target        string
 	Configuration string
+	UseXcodebuild bool // see pbxproj.Options
 }
 
 // Run checks link. A nil transport means http.DefaultTransport.
 func Run(link *models.DeepLink, opts Options, transport http.RoundTripper) (*Report, error) {
-	app, err := appcheck.CheckApp(opts.Project, link, opts.Target, opts.Configuration)
+	app, err := appcheck.CheckApp(opts.Project, link, opts.Target, pbxproj.Options{Configuration: opts.Configuration, UseXcodebuild: opts.UseXcodebuild})
 	if err != nil {
 		return nil, err
 	}

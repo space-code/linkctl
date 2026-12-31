@@ -1,0 +1,16 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 77; objects = {
+ PR = { isa = PBXProject; buildConfigurationList = PL; mainGroup = MG; targets = (TG); attributes = {}; projectDirPath = ""; projectRoot = ""; };
+ MG = { isa = PBXGroup; children = (CG, SG); sourceTree = "<group>"; };
+ CG = { isa = PBXGroup; path = Conf; children = (F1, F2); sourceTree = "<group>"; };
+ SG = { isa = PBXFileSystemSynchronizedRootGroup; path = Synced; sourceTree = "<group>"; };
+ F1 = { isa = PBXFileReference; path = Project.xcconfig; lastKnownFileType = text.xcconfig; sourceTree = "<group>"; };
+ F2 = { isa = PBXFileReference; path = Target.xcconfig; lastKnownFileType = text.xcconfig; sourceTree = "<group>"; };
+ PL = { isa = XCConfigurationList; buildConfigurations = (PC, PD); defaultConfigurationName = Release; };
+ PC = { isa = XCBuildConfiguration; name = Release; baseConfigurationReference = F1; buildSettings = { SDKROOT = iphoneos; LAYER = "project settings"; CHAIN = "$(inherited) project"; SETTINGS_CONDITION = plain; "SETTINGS_CONDITION[sdk=iphoneos*]" = device; "SETTINGS_SPACE [sdk=iphoneos*]" = yes; "SETTINGS_SPACES[sdk=iphoneos*] [arch=*]" = yes; }; };
+ PD = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; }; };
+ TG = { isa = PBXNativeTarget; name = "My App"; productName = App; productType = "com.apple.product-type.application"; buildConfigurationList = TL; buildPhases = (); buildRules = (); dependencies = (); };
+ TL = { isa = XCConfigurationList; buildConfigurations = (TC, TD); defaultConfigurationName = Release; };
+ TC = { isa = XCBuildConfiguration; name = Release; baseConfigurationReference = F2; buildSettings = { CHAIN = "$(inherited) target"; SELF = "$(SELF) target"; LIST = ("$(inherited)", "a b", c); LOWER_CONDITION = plain; LATE = "$(LATE_VALUE)"; }; };
+ TD = { isa = XCBuildConfiguration; name = Debug; baseConfigurationReferenceAnchor = SG; baseConfigurationReferenceRelativePath = "Nested/Debug.xcconfig"; buildSettings = {}; };
+}; rootObject = PR; }

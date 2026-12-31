@@ -7,7 +7,8 @@ import (
 )
 
 func TestExpandVars(t *testing.T) {
-	settings := serialized.Object{
+	table := &settingsTable{assignments: map[string][]assignment{}}
+	table.addBuildSettings(serialized.Object{
 		"APP_NAME": "My App",
 		"DOMAIN":   "example.com",
 		"EMPTY":    "",
@@ -16,13 +17,16 @@ func TestExpandVars(t *testing.T) {
 		"PRODUCT":  "$(APP_NAME)",
 		"BROKEN":   "$(MISSING)",
 		"MOD_LOOP": "$(MOD_LOOP:lower)",
-	}
+	})
+	settings := table.values("Release", "iphoneos")
 	tests := map[string]string{
 		"plain":                               "plain",
 		"$(DOMAIN)":                           "example.com",
 		"a.${NESTED}":                         "a.example.com",
 		"x$(EMPTY)":                           "x",
-		"$(LOOP)":                             "$(LOOP)",
+		"$(LOOP)":                             "",
+		"$(BROKEN)":                           "",
+		"$(SDK_VERSION:default=1)":            "$(SDK_VERSION:default=1)",
 		"$(MISSING)":                          "$(MISSING)",
 		"$(APP_NAME:rfc1034identifier)":       "My-App",
 		"$(APP_NAME:rfc1034identifier:lower)": "my-app",
@@ -32,8 +36,8 @@ func TestExpandVars(t *testing.T) {
 		"$(DOMAIN:default=other.com)":         "example.com",
 		"$(MISSING:lower)":                    "$(MISSING:lower)",
 		"$(PRODUCT:rfc1034identifier)":        "My-App",
-		"$(BROKEN:lower)":                     "$(BROKEN:lower)",
-		"$(MOD_LOOP:lower)":                   "$(MOD_LOOP:lower)",
+		"$(BROKEN:lower)":                     "",
+		"$(MOD_LOOP:lower)":                   "",
 		"$(APP_NAME:somethingnew)":            "$(APP_NAME:somethingnew)",
 		"$(APP_NAME:lower:somethingnew)":      "$(APP_NAME:lower:somethingnew)",
 	}

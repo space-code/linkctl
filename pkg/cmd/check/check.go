@@ -7,6 +7,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/appcheck"
 	"github.com/space-code/linkctl/internal/parser"
+	"github.com/space-code/linkctl/internal/pbxproj"
 	"github.com/space-code/linkctl/internal/reporter"
 	"github.com/space-code/linkctl/pkg/cmdutil"
 	"github.com/spf13/cobra"
@@ -16,6 +17,7 @@ type options struct {
 	project       string
 	target        string
 	configuration string
+	useXcodebuild bool
 	asJSON        bool
 }
 
@@ -36,6 +38,7 @@ func NewCmdCheck(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVarP(&opts.project, "project", "p", ".", "Path to .xcodeproj or a directory containing one")
 	cmd.Flags().StringVarP(&opts.target, "target", "t", "", "Xcode target name to check (default: all targets)")
 	cmd.Flags().StringVarP(&opts.configuration, "configuration", "c", "", "Xcode build configuration name (e.g. Debug, Release)")
+	cmd.Flags().BoolVar(&opts.useXcodebuild, "xcodebuild", false, "Read build settings with xcodebuild (requires Xcode, may download Swift packages)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Output results as JSON")
 
 	return cmd
@@ -47,7 +50,7 @@ func run(f *cmdutil.Factory, rawLink string, opts *options) error {
 		return fmt.Errorf("invalid link: %w", err)
 	}
 
-	report, err := appcheck.CheckApp(opts.project, link, opts.target, opts.configuration)
+	report, err := appcheck.CheckApp(opts.project, link, opts.target, pbxproj.Options{Configuration: opts.configuration, UseXcodebuild: opts.useXcodebuild})
 	if err != nil {
 		return fmt.Errorf("check-app: %w", err)
 	}

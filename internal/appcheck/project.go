@@ -26,7 +26,7 @@ func (d *LinkDomain) Covers(host string) bool {
 
 // ProjectTargets returns the path of the project file and its targets to check, chosen
 // as in CheckApp.
-func ProjectTargets(projectPath, targetFilter, configuration string) (string, []models.XcodeTarget, error) {
+func ProjectTargets(projectPath, targetFilter string, opts pbxproj.Options) (string, []models.XcodeTarget, error) {
 	platform, err := detectPlatform(projectPath)
 	if err != nil {
 		return "", nil, err
@@ -34,7 +34,7 @@ func ProjectTargets(projectPath, targetFilter, configuration string) (string, []
 	if platform == "android" {
 		return "", nil, ErrAndroidNotSupported
 	}
-	proj, err := pbxproj.ParseXcodeProject(projectPath, configuration)
+	proj, err := pbxproj.ParseXcodeProject(projectPath, opts)
 	if err != nil {
 		return "", nil, err
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/parser"
+	"github.com/space-code/linkctl/internal/pbxproj"
 )
 
 func TestDetectPlatform(t *testing.T) {
@@ -55,7 +56,7 @@ func TestScanProject_AndroidNotSupported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "build.gradle"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ScanProject(root); !errors.Is(err, ErrAndroidNotSupported) {
+	if _, err := ScanProject(root, pbxproj.Options{}); !errors.Is(err, ErrAndroidNotSupported) {
 		t.Fatalf("expected ErrAndroidNotSupported, got: %v", err)
 	}
 }
@@ -232,6 +233,23 @@ func TestUsesCDN(t *testing.T) {
 	for _, tt := range tests {
 		if got := UsesCDN(app("MyApp", tt.domains, nil), "example.com:443"); got != tt.want {
 			t.Errorf("UsesCDN(%v) = %v, want %v", tt.domains, got, tt.want)
+		}
+	}
+}
+
+func TestSettingsProblems_AreWarnings(t *testing.T) {
+	target := models.XcodeTarget{
+		Name: "MyApp", InfoPlistPath: "Info.plist",
+		URLSchemes:       []models.URLScheme{{Schemes: []string{"myapp"}}},
+		SettingsProblems: []string{"Cannot read Pods.xcconfig: no such file or directory"},
+	}
+	results := checkIOSTarget(target, &models.DeepLink{Scheme: "myapp"}, "[MyApp]", false)
+	if r := results[0]; r.Check != "[MyApp] Build Settings" || r.Status != models.StatusWarning || r.Message != target.SettingsProblems[0] {
+		t.Errorf("unexpected result: %+v", r)
+	}
+	for _, r := range results {
+		if r.Status == models.StatusFail {
+			t.Errorf("unexpected failure: %+v", r)
 		}
 	}
 }

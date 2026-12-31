@@ -2,27 +2,28 @@ package pbxproj
 
 import (
 	"fmt"
-	"io"
-	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/bitrise-io/go-utils/log"
 	"github.com/bitrise-io/go-xcode/plistutil"
 	"github.com/bitrise-io/go-xcode/xcodeproject/serialized"
 	"github.com/bitrise-io/go-xcode/xcodeproject/xcodeproj"
 	"github.com/space-code/linkctl/internal/models"
 )
 
-// go-xcode logs every xcodebuild call to stdout, which would corrupt --json output.
-func init() {
-	log.SetOutWriter(io.Discard)
+// Options tell how to read the build settings of a project.
+type Options struct {
+	Configuration string // the default one of every target if empty
+	// UseXcodebuild reads the settings with xcodebuild, which requires Xcode and may
+	// download the Swift packages of the project.
+	UseXcodebuild bool
 }
 
-func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeProject, error) {
+func ParseXcodeProject(projectPath string, opts Options) (*models.XcodeProject, error) {
 	xcprojPath, err := resolveXcodeprojDir(projectPath)
 	if err != nil {
 		return nil, err
@@ -32,7 +33,7 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 		return nil, fmt.Errorf("cannot open %q: %w", xcprojPath, err)
 	}
 
-	if err := checkConfigurationExists(proj, configuration); err != nil {
+	if err := checkConfigurationExists(proj, opts.Configuration); err != nil {
 		return nil, err
 	}
 
@@ -40,6 +41,7 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 		Path: filepath.Join(xcprojPath, "project.pbxproj"),
 	}
 
+	xcodebuild := xcodebuildSettings{project: proj.Path}
 	for _, target := range proj.Proj.Targets {
 		if target.Type != xcodeproj.NativeTargetType {
 			continue
@@ -49,7 +51,16 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 			continue
 		}
 
-		result.Targets = append(result.Targets, parseTarget(proj, target, configuration))
+		var settings serialized.Object
+		var problems []string
+		if configuration := configurationName(proj, target, opts.Configuration); opts.UseXcodebuild {
+			if settings, err = xcodebuild.of(target, configuration); err != nil {
+				return nil, err
+			}
+		} else {
+			settings, problems = targetSettings(proj, target, configuration)
+		}
+		result.Targets = append(result.Targets, parseTarget(proj, target, settings, problems))
 	}
 
 	return result, nil
@@ -105,9 +116,8 @@ func isTestTarget(productType string) bool {
 	return false
 }
 
-func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) models.XcodeTarget {
-	settings := targetSettings(proj, target, configuration)
-	projectRoot := filepath.Dir(proj.Path)
+func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, settings serialized.Object, problems []string) models.XcodeTarget {
+	projectRoot := sourceRoot(proj)
 
 	t := models.XcodeTarget{
 		Name:               target.Name,
@@ -115,7 +125,8 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 		BundleID:           setting(settings, "PRODUCT_BUNDLE_IDENTIFIER"),
 		TeamID:             setting(settings, "DEVELOPMENT_TEAM"),
 		GeneratesInfoPlist: strings.EqualFold(setting(settings, "GENERATE_INFOPLIST_FILE"), "yes"),
-		WatchOS:            isWatchOS(settings),
+		WatchOS:            setting(settings, "PLATFORM_NAME") == "watchos",
+		SettingsProblems:   problems,
 	}
 
 	if path := setting(settings, "CODE_SIGN_ENTITLEMENTS"); path != "" {
@@ -156,98 +167,52 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 	return t
 }
 
-// targetSettings returns the build settings of a target. xcodebuild is the
-// authority, because it evaluates .xcconfig files and inherited values. It may be
-// unavailable (Linux, Windows) or fail to open the project, so its result is laid
-// over what the pbxproj itself says about the same configuration.
-func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) serialized.Object {
-	config := configuration
-	if config == "" {
-		config = target.BuildConfigurationList.DefaultConfigurationName
-	}
-	if config == "" {
-		config = proj.Proj.BuildConfigurationList.DefaultConfigurationName
-	}
-	if config == "" {
-		config = "Release"
-		if cfgs := target.BuildConfigurationList.BuildConfigurations; len(cfgs) > 0 {
-			config = cfgs[0].Name
-		}
-	}
-
-	projectRoot := filepath.Dir(proj.Path)
-	settings := serialized.Object{
-		"TARGET_NAME":   target.Name,
-		"TARGETNAME":    target.Name,
-		"PRODUCT_NAME":  target.Name,
-		"PROJECT_NAME":  proj.Name,
-		"SRCROOT":       projectRoot,
-		"PROJECT_DIR":   projectRoot,
-		"CONFIGURATION": config,
-	}
-	for _, list := range []xcodeproj.ConfigurationList{proj.Proj.BuildConfigurationList, target.BuildConfigurationList} {
-		if cfg := findConfiguration(list, config); cfg != nil {
-			maps.Copy(settings, cfg.BuildSettings)
-		}
-	}
-	if resolved, err := proj.TargetBuildSettings(target.Name, config); err == nil {
-		maps.Copy(settings, resolved)
-	}
-	return settings
-}
-
-// setting returns the value of a build setting with variables expanded, or "".
+// setting returns the value of a build setting, or "".
 func setting(settings serialized.Object, key string) string {
-	raw, err := settings.String(key)
-	if err != nil {
-		return ""
-	}
-	return expandVars(raw, settings)
-}
-
-func isWatchOS(settings serialized.Object) bool {
-	return setting(settings, "PLATFORM_NAME") == "watchos" || setting(settings, "SDKROOT") == "watchos"
+	value, _ := settings[key].(string)
+	return value
 }
 
 var (
 	buildVar        = regexp.MustCompile(`\$[({]([^$(){}:]+)(?::([^$(){}]*))?[)}]`)
-	notRFC1034Chars = regexp.MustCompile(`[^a-zA-Z0-9.-]`)
+	notRFC1034Chars = regexp.MustCompile(`^[0-9]|[^a-zA-Z0-9-]`)
 	notC99Chars     = regexp.MustCompile(`^[0-9]|[^\pL\pN_]`)
+	notASCIIChars   = regexp.MustCompile(`^[0-9]|[^a-zA-Z0-9_]`)
 )
 
-// expandVars replaces $(VAR) and ${VAR} with build settings. Variables without a
-// value are left as is, so that callers can show them to the user.
+// expandVars replaces $(VAR) and ${VAR} in the text of a file with build settings. Variables
+// without a value are left as is, so that callers can show them to the user.
 func expandVars(s string, settings serialized.Object) string {
-	// Values may refer to other variables; the limit stops circular references.
+	return expand(s, func(name string) (string, bool) {
+		if _, ok := settings[name]; !ok && xcodeSettings[name] {
+			return "$(" + name + ")", true
+		}
+		value, ok := settings[name].(string)
+		return value, ok
+	})
+}
+
+// expand replaces $(VAR) and ${VAR} with the values that lookup returns. A variable is left
+// as is when lookup returns false, or when a modifier cannot be applied to its value.
+func expand(s string, lookup func(name string) (string, bool)) string {
+	// Variables may be nested, as in $(A_$(B)). The inner ones are replaced first.
 	for range 10 {
 		next := buildVar.ReplaceAllStringFunc(s, func(match string) string {
 			m := buildVar.FindStringSubmatch(match)
-			value, _ := settings.String(m[1])
-			_, known := settings[m[1]]
+			value, known := lookup(m[1])
 			if m[2] != "" {
-				// Modifiers apply to the final value, not to the text of a nested variable.
 				if buildVar.MatchString(value) {
-					rest := maps.Clone(settings)
-					delete(rest, m[1]) // stops circular references
-					if value = expandVars(value, rest); buildVar.MatchString(value) {
-						return match
-					}
+					return match // modifiers apply to the final value, which is unknown
 				}
 				for modifier := range strings.SplitSeq(m[2], ":") {
-					fallback, isDefault := strings.CutPrefix(modifier, "default=")
-					switch {
-					case isDefault && value == "":
-						value, known = fallback, true
-					case isDefault:
-					case modifier == "rfc1034identifier":
-						value = notRFC1034Chars.ReplaceAllString(value, "-")
-					case modifier == "c99extidentifier":
-						value = notC99Chars.ReplaceAllString(value, "_")
-					case modifier == "lower":
-						value = strings.ToLower(value)
-					case modifier == "upper":
-						value = strings.ToUpper(value)
-					default:
+					if fallback, ok := strings.CutPrefix(modifier, "default="); ok {
+						if value == "" {
+							value, known = fallback, true
+						}
+						continue
+					}
+					var ok bool
+					if value, ok = applyModifier(value, modifier); !ok {
 						return match // a wrong guess is worse than an unresolved variable
 					}
 				}
@@ -263,6 +228,35 @@ func expandVars(s string, settings serialized.Object) string {
 		s = next
 	}
 	return s
+}
+
+// applyModifier returns false for an unknown modifier.
+func applyModifier(value, modifier string) (string, bool) {
+	dir, file := path.Split(value) // dir ends with a slash, as in Xcode
+	switch modifier {
+	case "rfc1034identifier":
+		return notRFC1034Chars.ReplaceAllString(value, "-"), true
+	case "c99extidentifier":
+		return notC99Chars.ReplaceAllString(value, "_"), true
+	case "identifier":
+		return notASCIIChars.ReplaceAllString(value, "_"), true
+	case "lower":
+		return strings.ToLower(value), true
+	case "upper":
+		return strings.ToUpper(value), true
+	case "dir":
+		if dir == "" && file != "" {
+			dir = "./"
+		}
+		return dir, true
+	case "file":
+		return file, true
+	case "base":
+		return strings.TrimSuffix(file, path.Ext(file)), true
+	case "suffix":
+		return path.Ext(file), true
+	}
+	return "", false
 }
 
 func absolutePath(path, projectRoot string) string {

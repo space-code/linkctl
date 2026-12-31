@@ -131,6 +131,9 @@ type XcodeTarget struct {
 	ProductType string `json:"product_type,omitempty"` // e.g. "com.apple.product-type.application"
 	WatchOS     bool   `json:"watch_os,omitempty"`
 
+	// SettingsProblems tell why some build settings may be unknown, such as a missing .xcconfig file.
+	SettingsProblems []string `json:"settings_problems,omitempty"`
+
 	// Paths are project-relative (e.g. "MyApp/MyApp.entitlements").
 	EntitlementsPath string `json:"entitlements_path,omitempty"`
 	InfoPlistPath    string `json:"info_plist_path,omitempty"`
@@ -221,6 +224,7 @@ type TargetSummary struct {
 	URLSchemes        []string `json:"url_schemes,omitempty"` // flat, e.g. ["myapp", "myapp-dev"]
 	EntitlementsPath  string   `json:"entitlements_path,omitempty"`
 	InfoPlistPath     string   `json:"info_plist_path,omitempty"`
+	SettingsProblems  []string `json:"settings_problems,omitempty"`
 }
 
 // RegisteredLink is one deep link pattern that an app target can handle.

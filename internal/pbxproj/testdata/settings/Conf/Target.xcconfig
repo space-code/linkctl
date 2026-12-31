@@ -1,0 +1,72 @@
+// A comment
+CHAIN = $(inherited) target.xcconfig
+LATE_VALUE = high
+TWICE = one
+TWICE = $(inherited) two
+PLAIN_LAST[sdk=iphoneos*] = device
+PLAIN_LAST = plain
+CONDITION_LAST = plain
+CONDITION_LAST[sdk=iphoneos*] = device
+TWO_CONDITIONS[sdk=iphone*] = first
+TWO_CONDITIONS[sdk=iphoneos*] = second
+CONDITION_INHERITS = plain
+CONDITION_INHERITS[sdk=iphoneos*] = $(inherited) device
+SIMULATOR[sdk=iphonesimulator*] = simulator
+NO_WILDCARD[sdk=iphoneos] = device
+ONE_ARCH[arch=arm64] = arm64
+ANY_ARCH[arch=*] = any
+IN_RELEASE[config=Release] = yes
+IN_REL[config=Rel*] = yes
+IN_DEBUG[config=Debug] = yes
+BOTH[sdk=iphoneos*][config=Release] = yes
+COMMA[sdk=iphoneos*,arch=*] = yes
+COMMA_AND_SPACE[sdk=iphoneos*, arch=*] = yes
+URL = https://example.com
+SEMICOLON = value;
+SEMICOLONS = a; b ;
+QUOTES = "a b"
+SPACES   =    a   b   
+CONTINUED = one \
+  two
+EMPTY =
+PATH_VALUE = a/b
+BARE = $PATH_VALUE
+UPPER = $(PATH_VALUE:upper)
+NESTED_NAME = $(PATH_$(NAME_END))
+NAME_END = VALUE
+NAMES = $(TARGET_NAME)|$(PROJECT_NAME)|$(CONFIGURATION)|$(PLATFORM_NAME)
+#include "Shared/CRLF.xcconfig"
+UNDEFINED = App/App$(NOT_DEFINED).entitlements
+UNDEFINED_BRACES = a${NOT_DEFINED}b
+UNDEFINED_BARE = a$NOT_DEFINED/b
+UNDEFINED_MODIFIER = a$(NOT_DEFINED:lower)b
+UNDEFINED_NESTED = a$(NOT_$(NOT_DEFINED))b
+ENVIRONMENT = $(LINKCTL_TEST_VARIABLE)
+HOST = $(HOST:default=dev.example.com)
+MIXED_CASE = $(inherited:upper) ${MIXED_CASE:lower}
+NO_INHERITED = $(inherited:default=fallback)
+CYCLE_A = a$(CYCLE_B)
+CYCLE_B = b$(CYCLE_A)
+FELL_BACK = $(FELL_BACK_CYCLE) target
+FELL_BACK_CYCLE = [$(FELL_BACK)]
+SPACE_BEFORE [sdk=iphoneos*] = yes
+SPACE_BETWEEN[sdk=iphoneos*] [arch=*] = yes
+SPACE_INSIDE[ sdk=iphoneos* ] = yes
+MIXED_NAME = 1My App-é.x
+IDENTIFIER = $(MIXED_NAME:identifier)
+C99 = $(MIXED_NAME:c99extidentifier)
+RFC1034 = $(MIXED_NAME:rfc1034identifier)
+A_FILE = Dir/Sub.d/File.tar.gz
+FILE_PARTS = $(A_FILE:dir)|$(A_FILE:file)|$(A_FILE:base)|$(A_FILE:suffix)
+A_NAME = File
+NAME_PARTS = $(A_NAME:dir)|$(A_NAME:file)|$(A_NAME:base)|$(A_NAME:suffix)
+A_HIDDEN = Dir/.hidden
+HIDDEN_PARTS = $(A_HIDDEN:dir)|$(A_HIDDEN:file)|$(A_HIDDEN:base)|$(A_HIDDEN:suffix)
+NO_PARTS = $(NOT_DEFINED:dir)|$(NOT_DEFINED:file)|$(NOT_DEFINED:base)|$(NOT_DEFINED:suffix)
+MODIFIERS = $(A_FILE:base:upper)
+BUILT_IN = $(PROJECT)|$(EFFECTIVE_PLATFORM_NAME)
+#include "Shared/NoExtension"
+#include? "Shared/App.debug"
+# include "Shared/HashSpace.xcconfig"
+#include"Shared/NoSpace.xcconfig"
+#include "Shared/LastLine.xcconfig"

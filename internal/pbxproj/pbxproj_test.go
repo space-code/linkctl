@@ -252,7 +252,7 @@ func TestParseXcodeProject_ReleaseConfiguration(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with default/Release configuration
-	result, err := pbxproj.ParseXcodeProject(projDir, "Release")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Release"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestParseXcodeProject_DebugConfiguration(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with Debug configuration explicitly
-	result, err := pbxproj.ParseXcodeProject(projDir, "Debug")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Debug"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestParseXcodeProject_DefaultFallback(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with empty configuration should default to Release
-	result, err := pbxproj.ParseXcodeProject(projDir, "")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestParseXcodeProject_UnknownConfiguration(t *testing.T) {
 	projDir, cleanup := createMockProject(t)
 	defer cleanup()
 
-	_, err := pbxproj.ParseXcodeProject(projDir, "Staging")
+	_, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Staging"})
 	if err == nil {
 		t.Fatal("expected an error for an unknown configuration")
 	}
@@ -369,7 +369,7 @@ func rewrite(t *testing.T, path, old, replacement string) {
 
 func parseRelease(t *testing.T, path string) models.XcodeTarget {
 	t.Helper()
-	result, err := pbxproj.ParseXcodeProject(path, "Release")
+	result, err := pbxproj.ParseXcodeProject(path, pbxproj.Options{Configuration: "Release"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -393,6 +393,20 @@ func TestParseXcodeProject_ExpandsBuildVariables(t *testing.T) {
 	}
 	if want := []string{"com.example.myapp", "$(UNKNOWN)"}; !slices.Equal(target.URLSchemes[0].Schemes, want) {
 		t.Errorf("schemes = %v, want %v", target.URLSchemes[0].Schemes, want)
+	}
+}
+
+// Xcode replaces undefined variables in build settings with an empty string.
+func TestParseXcodeProject_UndefinedVariableInSettings(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	pbx := filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj")
+	rewrite(t, pbx, "<string>MyApp.entitlements</string>", "<string>MyApp$(SUFFIX).entitlements</string>")
+	rewrite(t, pbx, "<string>com.example.myapp</string>", "<string>com.example.myapp$(SUFFIX)</string>")
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsPath != "MyApp.entitlements" || target.EntitlementsError != "" || target.BundleID != "com.example.myapp" {
+		t.Errorf("unexpected target: %+v", target)
 	}
 }
 
@@ -445,7 +459,7 @@ func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
 			t.Parallel()
 			projDir, cleanup := createMockProject(t)
 			defer cleanup()
-			// xcodebuild reports an empty PRODUCT_NAME unless the target sets it, as Xcode's templates do.
+			// PRODUCT_NAME has no value unless the target sets it, as Xcode's templates do.
 			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>PRODUCT_NAME</key><string>$(TARGET_NAME)</string><key>UNUSED</key>")
 			rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>com.example.myapp</string>", "<string>"+raw+"</string>")
 

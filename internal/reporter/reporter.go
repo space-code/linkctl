@@ -366,6 +366,9 @@ func PrintProjectScan(w io.Writer, cs *iostreams.ColorScheme, scan *models.Proje
 			fmt.Fprintf(w, "  %s Info.plist:          %s\n",
 				branch, cs.Muted(t.InfoPlistPath))
 		}
+		for _, p := range t.SettingsProblems {
+			fmt.Fprintf(w, "  %s %s\n", cs.Yellow("⚠"), p)
+		}
 		fmt.Fprintln(w)
 	}
 
