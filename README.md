@@ -51,7 +51,7 @@ Android App Links are not supported yet.
 
 | Command | Requirements |
 |---------|--------------|
-| `scan`, `check-app` | Any platform, Xcode is not needed. Build settings are read from the project and its `.xcconfig` files, so nothing is built and no Swift packages are downloaded. |
+| `scan`, `check-app` | Any platform, Xcode is not needed. Build settings are read from the project and its `.xcconfig` files, so nothing is built and no Swift packages are downloaded. With `--xcodebuild`, macOS with Xcode. |
 | `validate` | Any platform with network access |
 | `debug` | Same as `check-app`, and network access for universal links |
 | `open`, `devices`, `cache-reset` | macOS with Xcode |
@@ -295,7 +295,7 @@ These checks cover the configuration that lets a link open the app. To check whi
 ## Limitations
 
 - Without `--target`, `check-app` and `debug` check the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
-- Build settings are read without Xcode, so values that only Xcode knows are reported as unknown, such as a bundle ID with `$(SDK_VERSION)`. Conditions for one SDK version or architecture, such as `[sdk=iphoneos18.0]` or `[arch=arm64]`, are ignored.
+- Build settings are read without Xcode, so values that only Xcode knows are reported as unknown, such as a bundle ID with `$(SDK_VERSION)`. Conditions for one SDK version or architecture, such as `[sdk=iphoneos18.0]` or `[arch=arm64]`, are ignored. To get all values from Xcode, add `--xcodebuild` to `scan`, `check-app` or `debug`. It is slower and may download the Swift packages of the project.
 - `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it, use `debug` for that.
 - `validate` requests the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version. `debug` checks both and warns when the results differ.
 - `open` reports that the simulator accepted the link, not which app opened it.

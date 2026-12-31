@@ -15,7 +15,15 @@ import (
 	"github.com/space-code/linkctl/internal/models"
 )
 
-func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeProject, error) {
+// Options tell how to read the build settings of a project.
+type Options struct {
+	Configuration string // the default one of every target if empty
+	// UseXcodebuild reads the settings with xcodebuild, which requires Xcode and may
+	// download the Swift packages of the project.
+	UseXcodebuild bool
+}
+
+func ParseXcodeProject(projectPath string, opts Options) (*models.XcodeProject, error) {
 	xcprojPath, err := resolveXcodeprojDir(projectPath)
 	if err != nil {
 		return nil, err
@@ -25,7 +33,7 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 		return nil, fmt.Errorf("cannot open %q: %w", xcprojPath, err)
 	}
 
-	if err := checkConfigurationExists(proj, configuration); err != nil {
+	if err := checkConfigurationExists(proj, opts.Configuration); err != nil {
 		return nil, err
 	}
 
@@ -33,6 +41,7 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 		Path: filepath.Join(xcprojPath, "project.pbxproj"),
 	}
 
+	xcodebuild := xcodebuildSettings{project: proj.Path}
 	for _, target := range proj.Proj.Targets {
 		if target.Type != xcodeproj.NativeTargetType {
 			continue
@@ -42,7 +51,16 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 			continue
 		}
 
-		result.Targets = append(result.Targets, parseTarget(proj, target, configuration))
+		var settings serialized.Object
+		var problems []string
+		if configuration := configurationName(proj, target, opts.Configuration); opts.UseXcodebuild {
+			if settings, err = xcodebuild.of(target, configuration); err != nil {
+				return nil, err
+			}
+		} else {
+			settings, problems = targetSettings(proj, target, configuration)
+		}
+		result.Targets = append(result.Targets, parseTarget(proj, target, settings, problems))
 	}
 
 	return result, nil
@@ -98,8 +116,7 @@ func isTestTarget(productType string) bool {
 	return false
 }
 
-func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) models.XcodeTarget {
-	settings, problems := targetSettings(proj, target, configuration)
+func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, settings serialized.Object, problems []string) models.XcodeTarget {
 	projectRoot := sourceRoot(proj)
 
 	t := models.XcodeTarget{

@@ -17,7 +17,7 @@ import (
 // deliberate: an empty report would look like a passing one.
 var ErrAndroidNotSupported = errors.New("only iOS projects (.xcodeproj) are supported, Android is not supported yet")
 
-func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, configuration string) (*models.AppCheckReport, error) {
+func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, opts pbxproj.Options) (*models.AppCheckReport, error) {
 	report := &models.AppCheckReport{
 		ProjectPath: projectPath,
 		Link:        link,
@@ -32,7 +32,7 @@ func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, co
 	}
 	report.Platform = platform
 
-	proj, err := pbxproj.ParseXcodeProject(projectPath, configuration)
+	proj, err := pbxproj.ParseXcodeProject(projectPath, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, co
 
 // ScanProject returns all deep link patterns registered in the project,
 // without validating a specific link.
-func ScanProject(projectPath string) (*models.ProjectScan, error) {
+func ScanProject(projectPath string, opts pbxproj.Options) (*models.ProjectScan, error) {
 	platform, err := detectPlatform(projectPath)
 	if err != nil {
 		return nil, err
@@ -73,7 +73,7 @@ func ScanProject(projectPath string) (*models.ProjectScan, error) {
 		Platform:    platform,
 	}
 
-	proj, err := pbxproj.ParseXcodeProject(projectPath, "")
+	proj, err := pbxproj.ParseXcodeProject(projectPath, opts)
 	if err != nil {
 		return nil, err
 	}

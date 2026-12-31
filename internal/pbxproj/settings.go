@@ -16,7 +16,7 @@ import (
 	"github.com/bitrise-io/go-xcode/xcodeproject/xcodeproj"
 )
 
-// Build settings are read from the project and its .xcconfig files, without xcodebuild. It
+// By default, build settings are read from the project and its .xcconfig files, without xcodebuild. It
 // would resolve the Swift packages of the project first, which downloads all of them on a
 // CI machine, and it exists on macOS only. The rules below follow its actual behavior, see
 // TestSettings_MatchXcodebuild.
@@ -251,23 +251,26 @@ func (a assignment) applies(conditions map[string]string) bool {
 	return true
 }
 
-// targetSettings returns the build settings of a target, and the problems that make some
-// of them unknown.
-func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuration string) (serialized.Object, []string) {
-	config := configuration
-	if config == "" {
-		config = target.BuildConfigurationList.DefaultConfigurationName
+// configurationName returns name, or the default configuration of a target if it is empty.
+func configurationName(proj xcodeproj.XcodeProj, target xcodeproj.Target, name string) string {
+	if name == "" {
+		name = target.BuildConfigurationList.DefaultConfigurationName
 	}
-	if config == "" {
-		config = proj.Proj.BuildConfigurationList.DefaultConfigurationName
+	if name == "" {
+		name = proj.Proj.BuildConfigurationList.DefaultConfigurationName
 	}
-	if config == "" {
-		config = "Release"
+	if name == "" {
+		name = "Release"
 		if cfgs := target.BuildConfigurationList.BuildConfigurations; len(cfgs) > 0 {
-			config = cfgs[0].Name
+			name = cfgs[0].Name
 		}
 	}
+	return name
+}
 
+// targetSettings returns the build settings of a target, and the problems that make some
+// of them unknown.
+func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, config string) (serialized.Object, []string) {
 	root := sourceRoot(proj)
 	table := &settingsTable{assignments: map[string][]assignment{}}
 	table.addBuildSettings(serialized.Object{

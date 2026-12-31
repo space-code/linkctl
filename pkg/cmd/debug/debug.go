@@ -60,6 +60,7 @@ Exits with code 0 when no check fails (warnings are allowed), 1 otherwise.`,
 	cmd.Flags().StringVarP(&opts.Project, "project", "p", ".", "Path to .xcodeproj or a directory containing one")
 	cmd.Flags().StringVarP(&opts.Target, "target", "t", "", "Xcode target name to check (default: all iOS app targets)")
 	cmd.Flags().StringVarP(&opts.Configuration, "configuration", "c", "", "Xcode build configuration name (e.g. Debug, Release)")
+	cmd.Flags().BoolVar(&opts.UseXcodebuild, "xcodebuild", false, "Read build settings with xcodebuild (requires Xcode, may download Swift packages)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Output results as JSON")
 
 	return cmd

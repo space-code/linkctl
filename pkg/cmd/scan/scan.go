@@ -6,13 +6,15 @@ import (
 	"os"
 
 	"github.com/space-code/linkctl/internal/appcheck"
+	"github.com/space-code/linkctl/internal/pbxproj"
 	"github.com/space-code/linkctl/internal/reporter"
 	"github.com/space-code/linkctl/pkg/cmdutil"
 	"github.com/spf13/cobra"
 )
 
 type options struct {
-	asJSON bool
+	useXcodebuild bool
+	asJSON        bool
 }
 
 func NewCmdScan(f *cmdutil.Factory) *cobra.Command {
@@ -40,13 +42,14 @@ Exits with code 0 when at least one pattern is found, 1 otherwise.`,
 		},
 	}
 
+	cmd.Flags().BoolVar(&opts.useXcodebuild, "xcodebuild", false, "Read build settings with xcodebuild (requires Xcode, may download Swift packages)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Output results as JSON")
 
 	return cmd
 }
 
 func run(f *cmdutil.Factory, project string, opts *options) error {
-	result, err := appcheck.ScanProject(project)
+	result, err := appcheck.ScanProject(project, pbxproj.Options{UseXcodebuild: opts.useXcodebuild})
 	if err != nil {
 		return fmt.Errorf("scan: %w", err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/appcheck"
 	"github.com/space-code/linkctl/internal/models"
+	"github.com/space-code/linkctl/internal/pbxproj"
 	"github.com/space-code/linkctl/internal/validator"
 )
 
@@ -49,7 +50,7 @@ type DomainReport struct {
 // RunProject checks all domains and schemes that the project registers. A nil transport
 // means http.DefaultTransport.
 func RunProject(opts Options, transport http.RoundTripper) (*ProjectReport, error) {
-	path, targets, err := appcheck.ProjectTargets(opts.Project, opts.Target, opts.Configuration)
+	path, targets, err := appcheck.ProjectTargets(opts.Project, opts.Target, pbxproj.Options{Configuration: opts.Configuration, UseXcodebuild: opts.UseXcodebuild})
 	if err != nil {
 		return nil, err
 	}

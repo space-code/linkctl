@@ -10,6 +10,7 @@ import (
 
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/parser"
+	"github.com/space-code/linkctl/internal/pbxproj"
 )
 
 func TestDetectPlatform(t *testing.T) {
@@ -55,7 +56,7 @@ func TestScanProject_AndroidNotSupported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "build.gradle"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ScanProject(root); !errors.Is(err, ErrAndroidNotSupported) {
+	if _, err := ScanProject(root, pbxproj.Options{}); !errors.Is(err, ErrAndroidNotSupported) {
 		t.Fatalf("expected ErrAndroidNotSupported, got: %v", err)
 	}
 }

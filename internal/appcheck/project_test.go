@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/space-code/linkctl/internal/models"
+	"github.com/space-code/linkctl/internal/pbxproj"
 )
 
 func TestDomains(t *testing.T) {
@@ -80,11 +81,11 @@ func TestSchemes(t *testing.T) {
 
 func TestProjectTargets(t *testing.T) {
 	const fixture = "../../cmd/testdata/ios"
-	path, targets, err := ProjectTargets(fixture, "", "Release")
+	path, targets, err := ProjectTargets(fixture, "", pbxproj.Options{Configuration: "Release"})
 	if err != nil || len(targets) != 1 || targets[0].Name != "MyApp" || !strings.HasSuffix(path, "project.pbxproj") {
 		t.Errorf("path %q, targets %+v, error %v", path, targets, err)
 	}
-	if _, _, err := ProjectTargets(fixture, "Other", "Release"); err == nil || !strings.Contains(err.Error(), "Available targets: MyApp") {
+	if _, _, err := ProjectTargets(fixture, "Other", pbxproj.Options{Configuration: "Release"}); err == nil || !strings.Contains(err.Error(), "Available targets: MyApp") {
 		t.Errorf("unknown target: %v", err)
 	}
 
@@ -92,7 +93,7 @@ func TestProjectTargets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(android, "AndroidManifest.xml"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ProjectTargets(android, "", ""); !errors.Is(err, ErrAndroidNotSupported) {
+	if _, _, err := ProjectTargets(android, "", pbxproj.Options{}); !errors.Is(err, ErrAndroidNotSupported) {
 		t.Errorf("Android project: %v", err)
 	}
 }

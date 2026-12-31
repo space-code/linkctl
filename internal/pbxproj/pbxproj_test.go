@@ -252,7 +252,7 @@ func TestParseXcodeProject_ReleaseConfiguration(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with default/Release configuration
-	result, err := pbxproj.ParseXcodeProject(projDir, "Release")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Release"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestParseXcodeProject_DebugConfiguration(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with Debug configuration explicitly
-	result, err := pbxproj.ParseXcodeProject(projDir, "Debug")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Debug"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestParseXcodeProject_DefaultFallback(t *testing.T) {
 	defer cleanup()
 
 	// Parse project with empty configuration should default to Release
-	result, err := pbxproj.ParseXcodeProject(projDir, "")
+	result, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestParseXcodeProject_UnknownConfiguration(t *testing.T) {
 	projDir, cleanup := createMockProject(t)
 	defer cleanup()
 
-	_, err := pbxproj.ParseXcodeProject(projDir, "Staging")
+	_, err := pbxproj.ParseXcodeProject(projDir, pbxproj.Options{Configuration: "Staging"})
 	if err == nil {
 		t.Fatal("expected an error for an unknown configuration")
 	}
@@ -369,7 +369,7 @@ func rewrite(t *testing.T, path, old, replacement string) {
 
 func parseRelease(t *testing.T, path string) models.XcodeTarget {
 	t.Helper()
-	result, err := pbxproj.ParseXcodeProject(path, "Release")
+	result, err := pbxproj.ParseXcodeProject(path, pbxproj.Options{Configuration: "Release"})
 	if err != nil {
 		t.Fatalf("ParseXcodeProject failed: %v", err)
 	}
