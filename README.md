@@ -68,6 +68,8 @@ All of these commands, and `devices`, accept `--json`. Run `linkctl <command> --
 
 ### Limitations
 
+- Without `--target`, `check-app` checks the iOS app targets only. Extensions, frameworks, watch
+  apps and App Clips are checked when you name them.
 - `validate` checks the AASA file itself. It does not check whether the link's path matches the
   rules in it.
 - `validate` requests the file directly from your server, while iOS loads it through Apple's CDN,
