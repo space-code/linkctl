@@ -161,7 +161,7 @@ update-deps:
 	$(GO) mod tidy
 	@echo "$(GREEN)✓ Dependencies updated$(NC)"
 
-## tools: Install dev tools via mise (see .mise.toml)
+## tools: Install dev tools via mise (see mise.toml)
 .PHONY: tools
 tools:
 	@echo "$(BLUE)Installing dev tools via mise...$(NC)"
@@ -172,7 +172,7 @@ tools:
 		exit 1; \
 	fi
 	mise install
-	@echo "$(GREEN)✓ Tools installed (versions pinned in .mise.toml)$(NC)"
+	@echo "$(GREEN)✓ Tools installed (versions pinned in mise.toml)$(NC)"
 
 ## install: Build and install binary to INSTALL_PREFIX (default: /usr/local/bin)
 .PHONY: install
