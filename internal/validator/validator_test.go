@@ -199,6 +199,10 @@ func TestValidateDeepLink_Redirects(t *testing.T) {
 		{"to a page, with a file at the old location", map[string]string{
 			"https://example.com" + file: "/404", "https://example.com/404": "https://example.com/page", "https://example.com/page": "page",
 		}, validAASA, true, "", "warning AASA is served only at the old location"},
+		{"to a missing file", map[string]string{
+			"https://example.com" + file: "https://www.example.com" + file, "https://www.example.com" + file: "missing",
+			"https://example.com/apple-app-site-association": "missing",
+		}, validAASA, false, "https://www.example.com" + file, "error AASA HTTP status 404 (expected 200) at https://www.example.com" + file + ", redirected from example.com"},
 		{"to HTTP", map[string]string{"https://example.com" + file: "http://example.com/a", "https://example.com/apple-app-site-association": "http://example.com/a"}, validAASA, false, "", "to 'http://example.com/a', which cannot be used"},
 		{"in a loop", map[string]string{"https://example.com" + file: file, "https://example.com/apple-app-site-association": "/apple-app-site-association"}, validAASA, false, "", "which cannot be used"},
 	}
@@ -212,6 +216,9 @@ func TestValidateDeepLink_Redirects(t *testing.T) {
 				location, ok := tt.redirects[r.URL.String()]
 				if location == "page" {
 					return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader("<html>")), Request: r}, nil
+				}
+				if location == "missing" {
+					return &http.Response{StatusCode: http.StatusNotFound, Header: header, Body: http.NoBody, Request: r}, nil
 				}
 				if ok {
 					header.Set("Location", location)

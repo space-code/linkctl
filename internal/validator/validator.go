@@ -187,8 +187,15 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		return
 	}
 
+	if resp.Request != nil && resp.Request.URL.String() != targetURL {
+		res.RedirectedTo = resp.Request.URL.String()
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		message := fmt.Sprintf("AASA HTTP status %d (expected 200)", resp.StatusCode)
+		if res.RedirectedTo != "" {
+			message += fmt.Sprintf(" at %s, redirected from %s", res.RedirectedTo, res.Domain)
+		}
 		if reason := resp.Header.Get("Apple-Failure-Reason"); reason != "" { // set by Apple's CDN
 			message += ": " + reason
 		}
@@ -196,8 +203,7 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 		return
 	}
 
-	if resp.Request != nil && resp.Request.URL.String() != targetURL {
-		res.RedirectedTo = resp.Request.URL.String()
+	if res.RedirectedTo != "" {
 		res.Issues = append(res.Issues, Issue{
 			Level:   "warning",
 			Message: fmt.Sprintf("AASA is redirected to %s. Apple requires a file without redirects, although its CDN follows them", res.RedirectedTo),
