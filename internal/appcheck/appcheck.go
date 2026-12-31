@@ -342,7 +342,7 @@ func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, pr
 			Detail:  fmt.Sprintf("Change to '%s'", withoutPort),
 		})
 	}
-	if port != "" && port != "443" && !(link.Scheme == "http" && port == "80") {
+	if port != "" && port != "443" && (link.Scheme != "http" || port != "80") {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Link Port",
 			Status:  models.StatusWarning,
