@@ -28,9 +28,9 @@ Looks for *.xcodeproj in the given directory and one level below it.
 
 Exits with code 0 when at least one pattern is found, 1 otherwise.`,
 		Args: cobra.MaximumNArgs(1),
-		Example: `  deeplink scan
-  deeplink scan ./MyApp.xcodeproj
-  deeplink scan --json`,
+		Example: `  linkctl scan
+  linkctl scan ./MyApp.xcodeproj
+  linkctl scan --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project := "."
 			if len(args) > 0 {

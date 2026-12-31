@@ -74,3 +74,14 @@ func TestValidateDeepLink_UntrustedCertificate(t *testing.T) {
 		t.Errorf("expected a certificate error, got: %s", res.Issues[0].Message)
 	}
 }
+
+func TestValidateDeepLink_AddsMissingScheme(t *testing.T) {
+	// Port 1 refuses connections, so no request leaves the machine.
+	res, err := validator.ValidateDeepLink("127.0.0.1:1/profile")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := "https://127.0.0.1:1/profile"; res.URL != want {
+		t.Errorf("URL = %q, want %q", res.URL, want)
+	}
+}

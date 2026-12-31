@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,25 @@ func TestJSONOutput_IsPureJSON(t *testing.T) {
 				t.Errorf("stdout is not valid JSON:\n%s", stdout)
 			}
 		})
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	stdout, stderr, code := linkctl(t, "--version")
+	if code != 0 || !strings.HasPrefix(stdout, "linkctl version ") {
+		t.Errorf("exit code %d, stdout: %q, stderr: %q", code, stdout, stderr)
+	}
+}
+
+func TestError_PrintedOnce(t *testing.T) {
+	stdout, stderr, code := linkctl(t, "scan", filepath.Join("testdata", "missing"))
+	if code != 1 {
+		t.Errorf("expected exit code 1, got %d", code)
+	}
+	if stdout != "" {
+		t.Errorf("expected empty stdout, got: %q", stdout)
+	}
+	if got := strings.Count(stderr, "error: "); got != 1 || strings.Contains(stderr, "Usage:") {
+		t.Errorf("expected a single error without usage, got: %q", stderr)
 	}
 }

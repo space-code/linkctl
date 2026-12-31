@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/space-code/linkctl/internal/parser"
 )
 
 const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
@@ -42,9 +44,15 @@ func (r *Result) HasErrors() bool {
 }
 
 func ValidateDeepLink(rawURL string) (*Result, error) {
+	link, err := parser.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid link: %w", err)
+	}
+	rawURL = link.Raw // the scheme may have been omitted
+
 	parsedURL, err := url.Parse(rawURL)
-	if err != nil || parsedURL.Host == "" {
-		return nil, fmt.Errorf("invalid URL: %s", rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid link: %w", err)
 	}
 
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {

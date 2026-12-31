@@ -12,13 +12,18 @@ import (
 
 func NewCmdRoot(f *cmdutil.Factory, appVersion string) (*cobra.Command, error) {
 	cmd := &cobra.Command{
-		Use:   "linkctl",
-		Short: "Mobile Deep Link Debugger",
-		Long:  "linkctl - debug universal links, deeplinks, and app links.",
+		Use:           "linkctl",
+		Short:         "Mobile Deep Link Debugger",
+		Long:          "linkctl - debug iOS universal links and custom URL schemes.",
+		Version:       appVersion,
+		SilenceErrors: true, // printed once by internal/cmd
+		SilenceUsage:  true,
 		Annotations: map[string]string{
 			"versionInfo": versionCmd.Format(appVersion),
 		},
 	}
+
+	cmd.SetVersionTemplate(versionCmd.Format(appVersion))
 
 	cmd.AddCommand(versionCmd.NewCmdVersion(f))
 	cmd.AddCommand(devicesCmd.NewCmdDevices(f))
