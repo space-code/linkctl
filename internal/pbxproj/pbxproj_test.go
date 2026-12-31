@@ -3,6 +3,7 @@ package pbxproj_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/space-code/linkctl/internal/pbxproj"
@@ -322,5 +323,18 @@ func TestParseXcodeProject_DefaultFallback(t *testing.T) {
 	target := result.Targets[0]
 	if target.BundleID != "com.example.myapp" {
 		t.Errorf("expected default config to parse Release (com.example.myapp), got bundle ID '%s'", target.BundleID)
+	}
+}
+
+func TestParseXcodeProject_UnknownConfiguration(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+
+	_, err := pbxproj.ParseXcodeProject(projDir, "Staging")
+	if err == nil {
+		t.Fatal("expected an error for an unknown configuration")
+	}
+	if !strings.Contains(err.Error(), "available: Release, Debug") {
+		t.Errorf("expected the error to list available configurations, got: %v", err)
 	}
 }

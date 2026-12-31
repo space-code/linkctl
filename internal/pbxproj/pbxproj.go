@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/bitrise-io/go-utils/log"
@@ -32,6 +33,10 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 		return nil, fmt.Errorf("cannot open %q: %w", xcprojPath, err)
 	}
 
+	if err := checkConfigurationExists(proj, configuration); err != nil {
+		return nil, err
+	}
+
 	result := &models.XcodeProject{
 		Path: filepath.Join(xcprojPath, "project.pbxproj"),
 	}
@@ -55,6 +60,47 @@ func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeP
 	}
 
 	return result, nil
+}
+
+// checkConfigurationExists rejects unknown configuration names. xcodebuild
+// silently uses the default configuration for them, which would produce a report
+// about settings the user did not ask for.
+func checkConfigurationExists(proj xcodeproj.XcodeProj, name string) error {
+	if name == "" {
+		return nil
+	}
+
+	configs := proj.Proj.BuildConfigurationList.BuildConfigurations
+	for _, target := range proj.Proj.Targets {
+		configs = append(configs, target.BuildConfigurationList.BuildConfigurations...)
+	}
+
+	var available []string
+	for _, cfg := range configs {
+		if cfg.Name == name {
+			return nil
+		}
+		if !slices.Contains(available, cfg.Name) {
+			available = append(available, cfg.Name)
+		}
+	}
+	return fmt.Errorf("configuration %q not found in project, available: %s", name, strings.Join(available, ", "))
+}
+
+// findConfiguration returns the configuration with the given name, falling back
+// to the list's default one and then to the first one, or nil for an empty list.
+func findConfiguration(list xcodeproj.ConfigurationList, name string) *xcodeproj.BuildConfiguration {
+	for _, candidate := range []string{name, list.DefaultConfigurationName} {
+		for i := range list.BuildConfigurations {
+			if list.BuildConfigurations[i].Name == candidate {
+				return &list.BuildConfigurations[i]
+			}
+		}
+	}
+	if len(list.BuildConfigurations) > 0 {
+		return &list.BuildConfigurations[0]
+	}
+	return nil
 }
 
 func isTestTarget(productType string) bool {
@@ -110,15 +156,15 @@ func applyBuildSettings(
 		}
 	}
 
-	// Fallback to manual first configuration parsing if any value is still empty
+	// xcodebuild may be unavailable (Linux, Windows) or fail to open the project:
+	// read whatever is still empty from the same configuration in the pbxproj.
 	if t.BundleID == "" || t.EntitlementsPath == "" || t.InfoPlistPath == "" {
-		for _, cfg := range target.BuildConfigurationList.BuildConfigurations {
+		if cfg := findConfiguration(target.BuildConfigurationList, config); cfg != nil {
 			fillFromBuildSettings(t, cfg.BuildSettings)
-			break
 		}
 		if t.EntitlementsPath == "" {
-			for _, cfg := range proj.Proj.BuildConfigurationList.BuildConfigurations {
-				if raw, err := cfg.BuildSettings.String("CODE_SIGN_ENTITLEMENTS"); err == nil && raw != "" {
+			if cfg := findConfiguration(proj.Proj.BuildConfigurationList, config); cfg != nil {
+				if raw, err := cfg.BuildSettings.String("CODE_SIGN_ENTITLEMENTS"); err == nil {
 					t.EntitlementsPath = raw
 				}
 			}
