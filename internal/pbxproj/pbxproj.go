@@ -2,16 +2,23 @@ package pbxproj
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/bitrise-io/go-utils/log"
 	"github.com/bitrise-io/go-xcode/plistutil"
 	"github.com/bitrise-io/go-xcode/xcodeproject/serialized"
 	"github.com/bitrise-io/go-xcode/xcodeproject/xcodeproj"
 	"github.com/space-code/linkctl/internal/models"
 )
+
+// go-xcode logs every xcodebuild call to stdout, which would corrupt --json output.
+func init() {
+	log.SetOutWriter(io.Discard)
+}
 
 func ParseXcodeProject(projectPath string, configuration string) (*models.XcodeProject, error) {
 	xcprojPath, err := resolveXcodeprojDir(projectPath)

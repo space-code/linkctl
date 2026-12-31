@@ -1,0 +1,75 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+var binary string
+
+// The tests run the real binary: dependencies may write to the process stdout
+// directly, which tests using in-memory IOStreams cannot notice.
+func TestMain(m *testing.M) {
+	os.Exit(buildAndRun(m))
+}
+
+func buildAndRun(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "linkctl-bin-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+
+	binary = filepath.Join(dir, "linkctl")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "building linkctl: %v\n%s", err, out)
+		return 1
+	}
+	return m.Run()
+}
+
+// linkctl runs the binary and returns stdout, stderr and the exit code.
+func linkctl(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+
+	out, err := exec.Command(binary, args...).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), string(exitErr.Stderr), exitErr.ExitCode()
+	}
+	if err != nil {
+		t.Fatalf("running linkctl: %v", err)
+	}
+	return string(out), "", 0
+}
+
+func TestJSONOutput_IsPureJSON(t *testing.T) {
+	project := filepath.Join("testdata", "ios")
+
+	tests := map[string][]string{
+		"scan":      {"scan", project, "--json"},
+		"check-app": {"check-app", "https://example.com/a", "-p", project, "--json"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stdout, stderr, code := linkctl(t, args...)
+			if code != 0 {
+				t.Fatalf("exit code %d, stderr: %s", code, stderr)
+			}
+			if !json.Valid([]byte(stdout)) {
+				t.Errorf("stdout is not valid JSON:\n%s", stdout)
+			}
+		})
+	}
+}
