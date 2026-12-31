@@ -13,6 +13,9 @@ func TestExpandVars(t *testing.T) {
 		"EMPTY":    "",
 		"NESTED":   "$(DOMAIN)",
 		"LOOP":     "$(LOOP)",
+		"PRODUCT":  "$(APP_NAME)",
+		"BROKEN":   "$(MISSING)",
+		"MOD_LOOP": "$(MOD_LOOP:lower)",
 	}
 	tests := map[string]string{
 		"plain":                               "plain",
@@ -28,6 +31,9 @@ func TestExpandVars(t *testing.T) {
 		"$(EMPTY:default=$(DOMAIN))":          "example.com",
 		"$(DOMAIN:default=other.com)":         "example.com",
 		"$(MISSING:lower)":                    "$(MISSING:lower)",
+		"$(PRODUCT:rfc1034identifier)":        "My-App",
+		"$(BROKEN:lower)":                     "$(BROKEN:lower)",
+		"$(MOD_LOOP:lower)":                   "$(MOD_LOOP:lower)",
 		"$(APP_NAME:somethingnew)":            "$(APP_NAME:somethingnew)",
 		"$(APP_NAME:lower:somethingnew)":      "$(APP_NAME:lower:somethingnew)",
 	}

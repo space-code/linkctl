@@ -224,6 +224,14 @@ func expandVars(s string, settings serialized.Object) string {
 			value, _ := settings.String(m[1])
 			_, known := settings[m[1]]
 			if m[2] != "" {
+				// Modifiers apply to the final value, not to the text of a nested variable.
+				if buildVar.MatchString(value) {
+					rest := maps.Clone(settings)
+					delete(rest, m[1]) // stops circular references
+					if value = expandVars(value, rest); buildVar.MatchString(value) {
+						return match
+					}
+				}
 				for modifier := range strings.SplitSeq(m[2], ":") {
 					fallback, isDefault := strings.CutPrefix(modifier, "default=")
 					switch {
