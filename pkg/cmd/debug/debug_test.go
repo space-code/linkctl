@@ -100,3 +100,42 @@ func TestDebugCmd_Errors(t *testing.T) {
 		t.Errorf("expected ErrAndroidNotSupported, got: %v", err)
 	}
 }
+
+func TestDebugCmd_Project(t *testing.T) {
+	stdout, err := execute(t, "-p", fixture, "-c", "Release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"PROJECT CHECK", "MyApp", "example.com", "These links open the app: /*", "Links should open the app"} {
+		if !strings.Contains(stdout.String(), s) {
+			t.Errorf("output does not contain %q:\n%s", s, stdout)
+		}
+	}
+
+	stdout, err = execute(t, "-p", fixture, "-c", "Release", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Targets []struct {
+			Schemes []string `json:"url_schemes"`
+			Domains []struct {
+				Domain string
+				Opens  []string
+				OK     bool
+			}
+		}
+		OK bool
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if !got.OK || len(got.Targets) != 1 || len(got.Targets[0].Schemes) != 1 || len(got.Targets[0].Domains) != 1 ||
+		!got.Targets[0].Domains[0].OK || got.Targets[0].Domains[0].Opens[0] != "/*" {
+		t.Errorf("unexpected report: %s", stdout)
+	}
+
+	if _, err := execute(t, "https://example.com/a", "https://example.com/b", "-p", fixture); err == nil {
+		t.Error("expected an error for two links")
+	}
+}

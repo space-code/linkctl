@@ -93,12 +93,7 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 				results = append(results, *result)
 			}
 		} else if file := origin.files[len(origin.files)-1]; origin.opens && file.RedirectedTo != "" {
-			results = append(results, models.ValidationResult{
-				Check:   "AASA Redirect",
-				Status:  models.StatusFail,
-				Message: fmt.Sprintf("AASA on %s is redirected to %s", file.Domain, file.RedirectedTo),
-				Detail:  "With '?mode=' in the associated domain iOS loads the file directly, and Apple requires it to have no redirects",
-			})
+			results = append(results, redirectFailure(file))
 			origin.ok = false
 		}
 
@@ -109,6 +104,16 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 		r.OK = r.OK && origin.ok
 	}
 	return nil
+}
+
+// redirectFailure reports a redirect of a file that iOS loads without Apple's CDN.
+func redirectFailure(file *validator.Result) models.ValidationResult {
+	return models.ValidationResult{
+		Check:   "AASA Redirect",
+		Status:  models.StatusFail,
+		Message: fmt.Sprintf("AASA on %s is redirected to %s", file.Domain, file.RedirectedTo),
+		Detail:  "With '?mode=' in the associated domain iOS loads the file directly, and Apple requires it to have no redirects",
+	}
 }
 
 // source returns the result of checking the AASA file of a host.
@@ -169,9 +174,7 @@ func evaluate(target models.XcodeTarget, link *models.DeepLink, linkURL *url.URL
 			v.ok = true
 		}
 		v.results = append(v.results, compared...)
-		failed := slices.ContainsFunc(compared, func(c models.ValidationResult) bool {
-			return c.Status == models.StatusFail
-		})
+		failed := hasFailures(compared)
 		v.ok = v.ok && file.Valid && !failed
 		if decided {
 			v.opens = !failed
@@ -186,11 +189,8 @@ func evaluate(target models.XcodeTarget, link *models.DeepLink, linkURL *url.URL
 func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 	result := &models.ValidationResult{Check: "Apple CDN"}
 	for _, file := range cdn.files {
-		if file.StatusCode != http.StatusOK && file.StatusCode != http.StatusNotFound {
-			result.Status = models.StatusSkip
-			result.Message = "Not compared, Apple CDN did not return a file or an answer that there is none"
-			result.Detail = file.Issues[0].Message
-			return result
+		if !cdnAnswered(file) {
+			return cdnSkipped(file)
 		}
 	}
 
@@ -212,6 +212,29 @@ func compareWithCDN(origin, cdn verdict) *models.ValidationResult {
 	return result
 }
 
+// cdnAnswered reports whether Apple's CDN returned a file or the answer that it has none.
+func cdnAnswered(file *validator.Result) bool {
+	return file.StatusCode == http.StatusOK || file.StatusCode == http.StatusNotFound
+}
+
+func cdnSkipped(file *validator.Result) *models.ValidationResult {
+	return &models.ValidationResult{
+		Check:   "Apple CDN",
+		Status:  models.StatusSkip,
+		Message: "Not compared, Apple CDN did not return a file or an answer that there is none",
+		Detail:  firstError(file),
+	}
+}
+
+func firstError(file *validator.Result) string {
+	for _, issue := range file.Issues {
+		if issue.Level == "error" {
+			return issue.Message
+		}
+	}
+	return ""
+}
+
 // cdnProblem explains why the link does not open the app with the files on the CDN.
 func cdnProblem(cdn verdict) string {
 	for _, r := range slices.Backward(cdn.results) {
@@ -220,10 +243,8 @@ func cdnProblem(cdn verdict) string {
 		}
 	}
 	for _, file := range cdn.files {
-		for _, issue := range file.Issues {
-			if issue.Level == "error" {
-				return fmt.Sprintf("There is no usable copy for %s: %s", file.Domain, issue.Message)
-			}
+		if message := firstError(file); message != "" {
+			return fmt.Sprintf("There is no usable copy for %s: %s", file.Domain, message)
 		}
 	}
 	return "The app is not listed there"

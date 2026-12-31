@@ -73,6 +73,48 @@ func (r *Result) MatchLink(appID string, link *url.URL) LinkMatch {
 	return match
 }
 
+// AppRuleSet lists the rules that the AASA file has for an app. A rule that has only a
+// path is written as that path.
+type AppRuleSet struct {
+	Opens    []string // links that open the app
+	Excluded []string // links that stay in the browser
+	Defined  bool     // the entries of the app have "components" or "paths"
+}
+
+// RulesFor returns the rules for appID. Rules after one that matches every link are left
+// out, because they have no effect.
+func (r *Result) RulesFor(appID string) AppRuleSet {
+	var set AppRuleSet
+	for _, app := range r.rules {
+		if !slices.Contains(app.appIDs, appID) {
+			continue
+		}
+		set.Defined = set.Defined || app.defined
+		for _, rule := range app.rules {
+			if rule.exclude {
+				set.Excluded = append(set.Excluded, rule.short())
+			} else {
+				set.Opens = append(set.Opens, rule.short())
+			}
+			if rule.path == "*" && rule.anyQueryAndFragment() {
+				return set
+			}
+		}
+	}
+	return set
+}
+
+func (r *rule) anyQueryAndFragment() bool {
+	return r.query == "*" && r.fragment == "*" && len(r.queryItems) == 0
+}
+
+func (r *rule) short() string {
+	if r.anyQueryAndFragment() {
+		return r.path
+	}
+	return r.source
+}
+
 func firstMatch(rules []rule, link *url.URL) LinkMatch {
 	for _, r := range rules {
 		if !r.matches(link) {
