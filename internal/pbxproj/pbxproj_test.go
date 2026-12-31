@@ -396,6 +396,20 @@ func TestParseXcodeProject_ExpandsBuildVariables(t *testing.T) {
 	}
 }
 
+// Xcode replaces undefined variables in build settings with an empty string.
+func TestParseXcodeProject_UndefinedVariableInSettings(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	pbx := filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj")
+	rewrite(t, pbx, "<string>MyApp.entitlements</string>", "<string>MyApp$(SUFFIX).entitlements</string>")
+	rewrite(t, pbx, "<string>com.example.myapp</string>", "<string>com.example.myapp$(SUFFIX)</string>")
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsPath != "MyApp.entitlements" || target.EntitlementsError != "" || target.BundleID != "com.example.myapp" {
+		t.Errorf("unexpected target: %+v", target)
+	}
+}
+
 func TestParseXcodeProject_ReportsMissingFiles(t *testing.T) {
 	projDir, cleanup := createMockProject(t)
 	defer cleanup()

@@ -8,3 +8,6 @@ LATE_VALUE = low
 #include "Conf/Shared/FromRoot.xcconfig"
 #include? "Optional.xcconfig"
 AFTER_INCLUDE = after
+HOST = prod.example.com
+MIXED_CASE = Prod
+FELL_BACK = project

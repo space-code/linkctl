@@ -2,8 +2,8 @@ package pbxproj
 
 import (
 	"fmt"
-	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -150,54 +150,52 @@ func parseTarget(proj xcodeproj.XcodeProj, target xcodeproj.Target, configuratio
 	return t
 }
 
-// setting returns the value of a build setting with variables expanded, or "".
+// setting returns the value of a build setting, or "".
 func setting(settings serialized.Object, key string) string {
-	raw, err := settings.String(key)
-	if err != nil {
-		return ""
-	}
-	return expandVars(raw, settings)
+	value, _ := settings[key].(string)
+	return value
 }
 
 var (
 	buildVar        = regexp.MustCompile(`\$[({]([^$(){}:]+)(?::([^$(){}]*))?[)}]`)
-	notRFC1034Chars = regexp.MustCompile(`[^a-zA-Z0-9.-]`)
+	notRFC1034Chars = regexp.MustCompile(`^[0-9]|[^a-zA-Z0-9-]`)
 	notC99Chars     = regexp.MustCompile(`^[0-9]|[^\pL\pN_]`)
+	notASCIIChars   = regexp.MustCompile(`^[0-9]|[^a-zA-Z0-9_]`)
 )
 
-// expandVars replaces $(VAR) and ${VAR} with build settings. Variables without a
-// value are left as is, so that callers can show them to the user.
+// expandVars replaces $(VAR) and ${VAR} in the text of a file with build settings. Variables
+// without a value are left as is, so that callers can show them to the user.
 func expandVars(s string, settings serialized.Object) string {
-	// Values may refer to other variables; the limit stops circular references.
+	return expand(s, func(name string) (string, bool) {
+		if _, ok := settings[name]; !ok && xcodeSettings[name] {
+			return "$(" + name + ")", true
+		}
+		value, ok := settings[name].(string)
+		return value, ok
+	})
+}
+
+// expand replaces $(VAR) and ${VAR} with the values that lookup returns. A variable is left
+// as is when lookup returns false, or when a modifier cannot be applied to its value.
+func expand(s string, lookup func(name string) (string, bool)) string {
+	// Variables may be nested, as in $(A_$(B)). The inner ones are replaced first.
 	for range 10 {
 		next := buildVar.ReplaceAllStringFunc(s, func(match string) string {
 			m := buildVar.FindStringSubmatch(match)
-			value, _ := settings.String(m[1])
-			_, known := settings[m[1]]
+			value, known := lookup(m[1])
 			if m[2] != "" {
-				// Modifiers apply to the final value, not to the text of a nested variable.
 				if buildVar.MatchString(value) {
-					rest := maps.Clone(settings)
-					delete(rest, m[1]) // stops circular references
-					if value = expandVars(value, rest); buildVar.MatchString(value) {
-						return match
-					}
+					return match // modifiers apply to the final value, which is unknown
 				}
 				for modifier := range strings.SplitSeq(m[2], ":") {
-					fallback, isDefault := strings.CutPrefix(modifier, "default=")
-					switch {
-					case isDefault && value == "":
-						value, known = fallback, true
-					case isDefault:
-					case modifier == "rfc1034identifier":
-						value = notRFC1034Chars.ReplaceAllString(value, "-")
-					case modifier == "c99extidentifier":
-						value = notC99Chars.ReplaceAllString(value, "_")
-					case modifier == "lower":
-						value = strings.ToLower(value)
-					case modifier == "upper":
-						value = strings.ToUpper(value)
-					default:
+					if fallback, ok := strings.CutPrefix(modifier, "default="); ok {
+						if value == "" {
+							value, known = fallback, true
+						}
+						continue
+					}
+					var ok bool
+					if value, ok = applyModifier(value, modifier); !ok {
 						return match // a wrong guess is worse than an unresolved variable
 					}
 				}
@@ -213,6 +211,35 @@ func expandVars(s string, settings serialized.Object) string {
 		s = next
 	}
 	return s
+}
+
+// applyModifier returns false for an unknown modifier.
+func applyModifier(value, modifier string) (string, bool) {
+	dir, file := path.Split(value) // dir ends with a slash, as in Xcode
+	switch modifier {
+	case "rfc1034identifier":
+		return notRFC1034Chars.ReplaceAllString(value, "-"), true
+	case "c99extidentifier":
+		return notC99Chars.ReplaceAllString(value, "_"), true
+	case "identifier":
+		return notASCIIChars.ReplaceAllString(value, "_"), true
+	case "lower":
+		return strings.ToLower(value), true
+	case "upper":
+		return strings.ToUpper(value), true
+	case "dir":
+		if dir == "" && file != "" {
+			dir = "./"
+		}
+		return dir, true
+	case "file":
+		return file, true
+	case "base":
+		return strings.TrimSuffix(file, path.Ext(file)), true
+	case "suffix":
+		return path.Ext(file), true
+	}
+	return "", false
 }
 
 func absolutePath(path, projectRoot string) string {

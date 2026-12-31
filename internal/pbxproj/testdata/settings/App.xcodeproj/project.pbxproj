@@ -7,7 +7,7 @@
  F1 = { isa = PBXFileReference; path = Project.xcconfig; lastKnownFileType = text.xcconfig; sourceTree = "<group>"; };
  F2 = { isa = PBXFileReference; path = Target.xcconfig; lastKnownFileType = text.xcconfig; sourceTree = "<group>"; };
  PL = { isa = XCConfigurationList; buildConfigurations = (PC, PD); defaultConfigurationName = Release; };
- PC = { isa = XCBuildConfiguration; name = Release; baseConfigurationReference = F1; buildSettings = { SDKROOT = iphoneos; LAYER = "project settings"; CHAIN = "$(inherited) project"; SETTINGS_CONDITION = plain; "SETTINGS_CONDITION[sdk=iphoneos*]" = device; }; };
+ PC = { isa = XCBuildConfiguration; name = Release; baseConfigurationReference = F1; buildSettings = { SDKROOT = iphoneos; LAYER = "project settings"; CHAIN = "$(inherited) project"; SETTINGS_CONDITION = plain; "SETTINGS_CONDITION[sdk=iphoneos*]" = device; "SETTINGS_SPACE [sdk=iphoneos*]" = yes; "SETTINGS_SPACES[sdk=iphoneos*] [arch=*]" = yes; }; };
  PD = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; }; };
  TG = { isa = PBXNativeTarget; name = "My App"; productName = App; productType = "com.apple.product-type.application"; buildConfigurationList = TL; buildPhases = (); buildRules = (); dependencies = (); };
  TL = { isa = XCConfigurationList; buildConfigurations = (TC, TD); defaultConfigurationName = Release; };

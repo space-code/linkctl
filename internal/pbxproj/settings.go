@@ -1,6 +1,7 @@
 package pbxproj
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,11 +22,27 @@ import (
 // TestSettings_MatchXcodebuild.
 
 var (
-	assignmentKey  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)((?:\[[^\]]*\])*)$`)
-	assignmentLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])*)\s*=(.*)$`)
-	includeLine    = regexp.MustCompile(`^#include(\??)\s*"([^"]*)"`)
+	// Unlike an .xcconfig file, a project may not have spaces between conditions.
+	assignmentKey  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*((?:\[[^\]]*\])*)$`)
+	assignmentLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)((?:\s*\[[^\]]*\])*)\s*=(.*)$`)
+	conditionGroup = regexp.MustCompile(`\[([^\]]*)\]`)
+	includeLine    = regexp.MustCompile(`^#\s*include(\??)\s+"([^"]*)"`)
 	bareVar        = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*)`)
 )
+
+//go:embed xcode_settings.txt
+var xcodeSettingsFile string
+
+// xcodeSettings has the names of build settings whose values only Xcode knows.
+var xcodeSettings = func() map[string]bool {
+	names := map[string]bool{}
+	for line := range strings.Lines(xcodeSettingsFile) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			names[line] = true
+		}
+	}
+	return names
+}()
 
 // assignment is a value of a build setting that applies when all its conditions match.
 type assignment struct {
@@ -39,31 +56,31 @@ type settingsTable struct {
 	problems    []string
 }
 
-// add appends an assignment. The key may have conditions: "KEY[sdk=iphoneos*][arch=*]".
-func (t *settingsTable) add(key, value string) {
-	m := assignmentKey.FindStringSubmatch(key)
-	if m == nil {
-		return
+// add appends an assignment. conditions is empty or has a form like "[sdk=iphoneos*][arch=*]".
+func (t *settingsTable) add(name, conditions, value string) {
+	a := assignment{value: value}
+	for _, m := range conditionGroup.FindAllStringSubmatch(conditions, -1) {
+		a.conditions = append(a.conditions, m[1])
 	}
-	a := assignment{value: bareVar.ReplaceAllString(value, "$${$1}")}
-	if m[2] != "" {
-		a.conditions = strings.FieldsFunc(m[2], func(r rune) bool { return r == '[' || r == ']' })
-	}
-	t.assignments[m[1]] = append(t.assignments[m[1]], a)
+	t.assignments[name] = append(t.assignments[name], a)
 }
 
 func (t *settingsTable) addBuildSettings(settings serialized.Object) {
 	// Sorted, because a conditional value has priority over the plain one here.
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
+		m := assignmentKey.FindStringSubmatch(key)
+		if m == nil {
+			continue
+		}
 		switch value := settings[key].(type) {
 		case string:
-			t.add(key, value)
+			t.add(m[1], m[2], value)
 		case []any:
 			items := make([]string, len(value))
 			for i, item := range value {
 				items[i] = fmt.Sprint(item)
 			}
-			t.add(key, strings.Join(items, " "))
+			t.add(m[1], m[2], strings.Join(items, " "))
 		}
 	}
 }
@@ -80,6 +97,13 @@ func (t *settingsTable) addXCConfig(file, sourceRoot string, including []string)
 	}
 	including = append(slices.Clone(including), file)
 
+	parse := func(line string) {
+		if m := includeLine.FindStringSubmatch(line); m != nil {
+			t.include(m[2], m[1] == "?", file, sourceRoot, including)
+		} else if m := assignmentLine.FindStringSubmatch(line); m != nil {
+			t.add(m[1], m[2], strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m[3]), ";")))
+		}
+	}
 	continued := ""
 	for line := range strings.Lines(string(data)) {
 		line, _, _ = strings.Cut(line, "//") // also inside of a value, as in "https://"
@@ -88,22 +112,25 @@ func (t *settingsTable) addXCConfig(file, sourceRoot string, including []string)
 			continued += strings.TrimSpace(start) + " "
 			continue
 		}
-		line, continued = continued+line, ""
-
-		if m := includeLine.FindStringSubmatch(line); m != nil {
-			t.include(m[2], m[1] == "?", file, sourceRoot, including)
-		} else if m := assignmentLine.FindStringSubmatch(line); m != nil {
-			t.add(m[1], strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m[2]), ";")))
-		}
+		parse(continued + line)
+		continued = ""
 	}
+	parse(continued) // the last line may end with a backslash too
 	return nil
 }
 
 // include reads a file named in an #include, relative to the including file or to the project.
 func (t *settingsTable) include(name string, optional bool, from, sourceRoot string, including []string) {
-	candidates := []string{filepath.Join(filepath.Dir(from), name), filepath.Join(sourceRoot, name)}
+	files := []string{filepath.Join(filepath.Dir(from), name), filepath.Join(sourceRoot, name)}
 	if filepath.IsAbs(name) {
-		candidates = []string{filepath.Clean(name)}
+		files = []string{filepath.Clean(name)}
+	}
+	var candidates []string
+	for _, file := range files {
+		candidates = append(candidates, file)
+		if filepath.Ext(file) == "" { // Xcode does not do this for a name like "App.debug"
+			candidates = append(candidates, file+".xcconfig")
+		}
 	}
 	for _, candidate := range candidates {
 		err := t.addXCConfig(candidate, sourceRoot, including)
@@ -129,42 +156,85 @@ func (t *settingsTable) problem(file, sourceRoot string, err error) {
 	t.problems = append(t.problems, fmt.Sprintf("Cannot read %s: %s", displayPath(file, sourceRoot), reason))
 }
 
-// values returns the settings for a configuration and a platform, such as "iphoneos".
-// Variables in them are not expanded, except for references to inherited values.
+// values returns the settings for a configuration and a platform, such as "iphoneos", with
+// variables expanded. Those with a value that linkctl cannot know are left in them.
 func (t *settingsTable) values(configuration, platform string) serialized.Object {
+	r := resolver{
+		assignments: map[string][]assignment{},
+		below:       map[string]int{},
+		incomplete:  len(t.problems) > 0,
+	}
 	conditions := map[string]string{
 		"config":  configuration,
 		"sdk":     platform + "99.0", // the version depends on Xcode, only patterns for all versions match
 		"arch":    "undefined_arch",
 		"variant": "normal",
 	}
-	result := serialized.Object{}
-	for key, assignments := range t.assignments {
-		if value, ok := effectiveValue(key, assignments, conditions); ok {
-			result[key] = value
+	for name, assignments := range t.assignments {
+		for _, a := range assignments {
+			if a.applies(conditions) {
+				r.assignments[name] = append(r.assignments[name], a)
+			}
 		}
+	}
+
+	result := serialized.Object{}
+	for name := range r.assignments {
+		result[name], _ = r.value(name)
 	}
 	return result
 }
 
-// effectiveValue returns the value of the last assignment that applies.
-func effectiveValue(key string, assignments []assignment, conditions map[string]string) (string, bool) {
-	for i, a := range slices.Backward(assignments) {
-		if !a.applies(conditions) {
-			continue
-		}
-		value := a.value
-		for _, name := range []string{"inherited", key} {
-			for _, reference := range []string{"$(" + name + ")", "${" + name + "}"} {
-				if strings.Contains(value, reference) {
-					inherited, _ := effectiveValue(key, assignments[:i], conditions)
-					value = strings.ReplaceAll(value, reference, inherited)
-				}
-			}
-		}
-		return strings.TrimSpace(value), true
+// resolver expands the variables in build settings like Xcode does.
+type resolver struct {
+	assignments map[string][]assignment // those that apply
+	// below has the settings that are being expanded, with the index of the assignment in
+	// use. A reference to such a setting means the value that this assignment overrides.
+	below map[string]int
+	// incomplete is true if a file was not read, which may define the missing settings.
+	incomplete bool
+}
+
+// value returns the value of a setting, or false if nothing defines it.
+func (r *resolver) value(name string) (string, bool) {
+	index, expanding := r.below[name]
+	if !expanding {
+		index = len(r.assignments[name])
 	}
-	return "", false
+	if index == 0 {
+		value, ok := os.LookupEnv(name) // xcodebuild uses the environment as well
+		if xcodeSettings[name] || (!ok && r.incomplete) {
+			return "$(" + name + ")", true
+		}
+		return value, ok
+	}
+
+	r.below[name] = index - 1
+	defer func() {
+		if expanding {
+			r.below[name] = index
+		} else {
+			delete(r.below, name)
+		}
+	}()
+
+	lookup := func(reference string) (string, bool) {
+		if reference == "inherited" {
+			reference = name
+		}
+		return r.value(reference)
+	}
+	value := bareVar.ReplaceAllStringFunc(r.assignments[name][index-1].value, func(match string) string {
+		if value, ok := lookup(match[1:]); ok || match == "$inherited" {
+			return value
+		}
+		return match // Xcode keeps an undefined $VAR, but not $(VAR)
+	})
+	value = expand(value, func(reference string) (string, bool) {
+		value, _ := lookup(reference)
+		return value, true
+	})
+	return strings.TrimSpace(value), true
 }
 
 func (a assignment) applies(conditions map[string]string) bool {
@@ -203,6 +273,7 @@ func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configura
 	table.addBuildSettings(serialized.Object{
 		"TARGET_NAME":         target.Name,
 		"TARGETNAME":          target.Name,
+		"PROJECT":             proj.Name,
 		"PROJECT_NAME":        proj.Name,
 		"PROJECT_FILE_PATH":   proj.Path,
 		"SRCROOT":             root,
@@ -227,9 +298,14 @@ func targetSettings(proj xcodeproj.XcodeProj, target xcodeproj.Target, configura
 	}
 
 	platform := targetPlatform(table.values(config, ""))
-	settings := table.values(config, platform)
-	settings["PLATFORM_NAME"] = platform
-	return settings, slices.Compact(table.problems)
+	effectivePlatform := "-" + platform
+	if platform == "macosx" {
+		effectivePlatform = ""
+	}
+	for name, value := range map[string]string{"PLATFORM_NAME": platform, "EFFECTIVE_PLATFORM_NAME": effectivePlatform} {
+		table.assignments[name] = slices.Insert(table.assignments[name], 0, assignment{value: value}) // the project may override it
+	}
+	return table.values(config, platform), slices.Compact(table.problems)
 }
 
 // targetPlatform returns the device platform that a target is built for. A target for
@@ -288,7 +364,10 @@ func xcconfigPath(proj xcodeproj.XcodeProj, configurationID string) (string, boo
 			return "", true, err
 		}
 		relative, err := configuration.String("baseConfigurationReferenceRelativePath")
-		return filepath.Join(folder, relative), true, err
+		if err != nil {
+			return "", true, errors.New("the project has no path for it")
+		}
+		return filepath.Join(folder, relative), true, nil
 	}
 	return "", false, nil
 }
@@ -297,7 +376,8 @@ func xcconfigPath(proj xcodeproj.XcodeProj, configurationID string) (string, boo
 func itemPath(objects serialized.Object, id, root string, visited []string) (string, error) {
 	item, err := objects.Object(id)
 	if err != nil {
-		return "", err
+		// The original error has the text of all objects in the project.
+		return "", fmt.Errorf("the project has no file with ID %s", id)
 	}
 	if slices.Contains(visited, id) {
 		return "", errors.New("a group contains itself")

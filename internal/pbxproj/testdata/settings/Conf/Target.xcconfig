@@ -36,3 +36,37 @@ NESTED_NAME = $(PATH_$(NAME_END))
 NAME_END = VALUE
 NAMES = $(TARGET_NAME)|$(PROJECT_NAME)|$(CONFIGURATION)|$(PLATFORM_NAME)
 #include "Shared/CRLF.xcconfig"
+UNDEFINED = App/App$(NOT_DEFINED).entitlements
+UNDEFINED_BRACES = a${NOT_DEFINED}b
+UNDEFINED_BARE = a$NOT_DEFINED/b
+UNDEFINED_MODIFIER = a$(NOT_DEFINED:lower)b
+UNDEFINED_NESTED = a$(NOT_$(NOT_DEFINED))b
+ENVIRONMENT = $(LINKCTL_TEST_VARIABLE)
+HOST = $(HOST:default=dev.example.com)
+MIXED_CASE = $(inherited:upper) ${MIXED_CASE:lower}
+NO_INHERITED = $(inherited:default=fallback)
+CYCLE_A = a$(CYCLE_B)
+CYCLE_B = b$(CYCLE_A)
+FELL_BACK = $(FELL_BACK_CYCLE) target
+FELL_BACK_CYCLE = [$(FELL_BACK)]
+SPACE_BEFORE [sdk=iphoneos*] = yes
+SPACE_BETWEEN[sdk=iphoneos*] [arch=*] = yes
+SPACE_INSIDE[ sdk=iphoneos* ] = yes
+MIXED_NAME = 1My App-é.x
+IDENTIFIER = $(MIXED_NAME:identifier)
+C99 = $(MIXED_NAME:c99extidentifier)
+RFC1034 = $(MIXED_NAME:rfc1034identifier)
+A_FILE = Dir/Sub.d/File.tar.gz
+FILE_PARTS = $(A_FILE:dir)|$(A_FILE:file)|$(A_FILE:base)|$(A_FILE:suffix)
+A_NAME = File
+NAME_PARTS = $(A_NAME:dir)|$(A_NAME:file)|$(A_NAME:base)|$(A_NAME:suffix)
+A_HIDDEN = Dir/.hidden
+HIDDEN_PARTS = $(A_HIDDEN:dir)|$(A_HIDDEN:file)|$(A_HIDDEN:base)|$(A_HIDDEN:suffix)
+NO_PARTS = $(NOT_DEFINED:dir)|$(NOT_DEFINED:file)|$(NOT_DEFINED:base)|$(NOT_DEFINED:suffix)
+MODIFIERS = $(A_FILE:base:upper)
+BUILT_IN = $(PROJECT)|$(EFFECTIVE_PLATFORM_NAME)
+#include "Shared/NoExtension"
+#include? "Shared/App.debug"
+# include "Shared/HashSpace.xcconfig"
+#include"Shared/NoSpace.xcconfig"
+#include "Shared/LastLine.xcconfig"
