@@ -3,6 +3,7 @@ package validator
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -65,11 +66,6 @@ func ValidateDeepLink(rawURL string) (*Result, error) {
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true, //nolint:gosec
-			},
-		},
 	}
 
 	scheme := parsedURL.Scheme
@@ -85,10 +81,12 @@ func ValidateDeepLink(rawURL string) (*Result, error) {
 func checkAASA(client *http.Client, targetURL string, res *Result) {
 	resp, err := client.Get(targetURL)
 	if err != nil {
-		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("Failed to fetch AASA: %v", err),
-		})
+		message := fmt.Sprintf("Failed to fetch AASA: %v", err)
+		var certErr *tls.CertificateVerificationError
+		if errors.As(err, &certErr) {
+			message = fmt.Sprintf("SSL certificate is not valid, iOS will not load AASA: %v", certErr.Err)
+		}
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: message})
 		return
 	}
 	defer resp.Body.Close()

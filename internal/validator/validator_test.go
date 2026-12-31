@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/space-code/linkctl/internal/validator"
@@ -51,5 +52,25 @@ func TestValidateDeepLink_MockServer(t *testing.T) {
 
 	if res.HasErrors() {
 		t.Errorf("expected validation to pass, got issues: %+v", res.Issues)
+	}
+}
+
+func TestValidateDeepLink_UntrustedCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"applinks": {"details": []}}`)
+	}))
+	defer server.Close()
+
+	res, err := validator.ValidateDeepLink(server.URL + "/test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if res.Valid || !res.HasErrors() {
+		t.Fatalf("expected an untrusted certificate to fail validation, got: %+v", res)
+	}
+	if !strings.Contains(res.Issues[0].Message, "SSL certificate is not valid") {
+		t.Errorf("expected a certificate error, got: %s", res.Issues[0].Message)
 	}
 }
