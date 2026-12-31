@@ -17,6 +17,11 @@ import (
 
 const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
 
+const (
+	wellKnownPath = "/.well-known/apple-app-site-association"
+	oldPath       = "/apple-app-site-association"
+)
+
 // CDNHost serves the copies of AASA files that devices use.
 const CDNHost = "app-site-association.cdn-apple.com"
 
@@ -78,22 +83,35 @@ func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, erro
 		}, nil
 	}
 
-	result := &Result{
-		URL:    rawURL,
-		Domain: parsedURL.Hostname(),
-		Valid:  true,
-	}
-
 	// iOS fetches the file over HTTPS only, whatever the scheme of the link is. The
 	// port of an http link belongs to another service.
 	host := parsedURL.Host
 	if parsedURL.Scheme == "http" {
 		host = strings.TrimSuffix(host, ":"+parsedURL.Port())
 	}
-	aasaURL := url.URL{Scheme: "https", Host: host, Path: "/.well-known/apple-app-site-association"}
-	checkAASA(newClient(transport), aasaURL.String(), result)
+	client := newClient(transport)
+	check := func(path string) *Result {
+		aasaURL := url.URL{Scheme: "https", Host: host, Path: path}
+		result := &Result{URL: rawURL, Domain: parsedURL.Hostname(), ConfigURL: aasaURL.String()}
+		checkAASA(client, result.ConfigURL, result)
+		result.Valid = !result.HasErrors()
+		return result
+	}
 
-	result.Valid = !result.HasErrors()
+	result := check(wellKnownPath)
+	if result.StatusCode == 0 || result.StatusCode == http.StatusOK {
+		return result, nil
+	}
+	// Apple also accepts a file at the old location when there is none at the main one. A
+	// broken file there is not reported: many sites answer any path with an HTML page.
+	if old := check(oldPath); old.Valid {
+		old.Issues = append(old.Issues, Issue{
+			Level: "warning",
+			Message: fmt.Sprintf("AASA is served only at the old location %s, move it to %s (HTTP status %d now)",
+				oldPath, wellKnownPath, result.StatusCode),
+		})
+		return old, nil
+	}
 	return result, nil
 }
 

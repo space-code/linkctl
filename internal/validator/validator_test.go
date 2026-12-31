@@ -3,6 +3,7 @@ package validator_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,5 +120,48 @@ func TestValidateDeepLink_AddsMissingScheme(t *testing.T) {
 	}
 	if want := "https://127.0.0.1:1/profile"; res.URL != want {
 		t.Errorf("URL = %q, want %q", res.URL, want)
+	}
+}
+
+func TestValidateDeepLink_OldLocation(t *testing.T) {
+	const wellKnown, old = "/.well-known/apple-app-site-association", "/apple-app-site-association"
+	type file struct {
+		status int
+		body   string
+	}
+	tests := []struct {
+		name           string
+		wellKnown, old file
+		valid          bool
+		path           string // of the reported file
+		issue          string // "" for none
+	}{
+		{"only the main one", file{200, validAASA}, file{404, ""}, true, wellKnown, ""},
+		{"only the old one", file{404, ""}, file{200, validAASA}, true, old, "only at the old location"},
+		{"the main one redirects", file{301, ""}, file{200, validAASA}, true, old, "HTTP status 301"},
+		{"none", file{404, ""}, file{404, ""}, false, wellKnown, "HTTP status 404"},
+		{"a page for any path", file{404, ""}, file{200, "<html>"}, false, wellKnown, "HTTP status 404"},
+		{"a broken main one", file{200, "<html>"}, file{200, validAASA}, false, wellKnown, "not valid JSON"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := validator.ValidateDeepLink("https://example.com/a", roundTripper(func(r *http.Request) (*http.Response, error) {
+				f := map[string]file{wellKnown: tt.wellKnown, old: tt.old}[r.URL.Path]
+				return &http.Response{
+					StatusCode: f.status,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(f.body)),
+					Request:    r,
+				}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			issues := fmt.Sprint(res.Issues)
+			if res.Valid != tt.valid || res.ConfigURL != "https://example.com"+tt.path ||
+				(tt.issue == "") != (len(res.Issues) == 0) || !strings.Contains(issues, tt.issue) {
+				t.Errorf("valid = %v, file = %s, issues = %s", res.Valid, res.ConfigURL, issues)
+			}
+		})
 	}
 }
