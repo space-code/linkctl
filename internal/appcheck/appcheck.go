@@ -3,8 +3,10 @@ package appcheck
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/space-code/linkctl/internal/models"
@@ -121,9 +123,9 @@ func ScanProject(projectPath string) (*models.ProjectScan, error) {
 
 // checkIOS is the top-level iOS validator.
 //
-// When targetFilter is non-empty only the matching target is validated;
-// otherwise every native target is validated and a cross-target scheme-conflict
-// warning is emitted when applicable.
+// When targetFilter is non-empty only the matching target is validated; otherwise
+// every app target is validated (see receivesLinks) and a cross-target
+// scheme-conflict warning is emitted when applicable.
 func checkIOS(proj *models.XcodeProject, link *models.DeepLink, targetFilter string) []models.ValidationResult {
 	var results []models.ValidationResult
 
@@ -146,8 +148,12 @@ func checkIOS(proj *models.XcodeProject, link *models.DeepLink, targetFilter str
 		noun = "targets"
 	}
 	summary := fmt.Sprintf("%d %s found", len(proj.Targets), noun)
-	if targetFilter != "" {
-		summary += fmt.Sprintf(" — checking %q", targets[0].Name)
+	if len(targets) != len(proj.Targets) {
+		names := make([]string, len(targets))
+		for i, t := range targets {
+			names[i] = t.Name
+		}
+		summary += " — checking " + strings.Join(names, ", ")
 	}
 	results = append(results, models.ValidationResult{
 		Check:   "Targets Found",
@@ -178,20 +184,30 @@ func checkIOS(proj *models.XcodeProject, link *models.DeepLink, targetFilter str
 }
 
 // selectTargets returns the targets to validate.
-// filter="" → all targets.
+// filter="" → all targets that can receive links, or a FAIL result if there are none.
 // filter set → the single matching target, or a FAIL result listing what's available.
 func selectTargets(targets []models.XcodeTarget, filter string) ([]models.XcodeTarget, *models.ValidationResult) {
-	if filter == "" {
-		return targets, nil
-	}
-	for _, t := range targets {
-		if strings.EqualFold(t.Name, filter) {
+	names := make([]string, len(targets))
+	var apps []models.XcodeTarget
+	for i, t := range targets {
+		if filter != "" && strings.EqualFold(t.Name, filter) {
 			return []models.XcodeTarget{t}, nil
 		}
-	}
-	names := make([]string, len(targets))
-	for i, t := range targets {
 		names[i] = t.Name
+		if receivesLinks(t) {
+			apps = append(apps, t)
+		}
+	}
+	if filter == "" {
+		if len(apps) > 0 {
+			return apps, nil
+		}
+		return nil, &models.ValidationResult{
+			Check:   "Target Found",
+			Status:  models.StatusFail,
+			Message: "No iOS app target found in project",
+			Detail:  "Choose a target with --target. Available targets: " + strings.Join(names, ", "),
+		}
 	}
 	return nil, &models.ValidationResult{
 		Check:   "Target Found",
@@ -199,6 +215,14 @@ func selectTargets(targets []models.XcodeTarget, filter string) ([]models.XcodeT
 		Message: fmt.Sprintf("Target %q not found in project", filter),
 		Detail:  "Available targets: " + strings.Join(names, ", "),
 	}
+}
+
+// receivesLinks reports whether the target is a regular iOS app. Extensions,
+// frameworks and watch apps do not handle the links under test, and App Clips use
+// "appclips:" domains and cannot register URL schemes, so checking them by default
+// would fail correctly configured projects.
+func receivesLinks(t models.XcodeTarget) bool {
+	return t.ProductType == "com.apple.product-type.application" && !t.WatchOS
 }
 
 // checkIOSTarget validates a single Xcode target against the link.
@@ -220,6 +244,16 @@ func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix str
 			Message: msg,
 			Detail:  detail,
 		})
+	} else if target.EntitlementsError != "" {
+		results = append(results, models.ValidationResult{
+			Check:   prefix + " Entitlements",
+			Status:  models.StatusFail,
+			Message: fmt.Sprintf("Cannot read %s", target.EntitlementsPath),
+			Detail:  target.EntitlementsError,
+		})
+		if isUniversalLink {
+			return results // nothing is known about the domains
+		}
 	} else {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Entitlements",
@@ -249,13 +283,17 @@ func checkIOSTarget(target models.XcodeTarget, link *models.DeepLink, prefix str
 // checkAssociatedDomains validates Universal Link domain registration.
 func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, prefix string) []models.ValidationResult {
 	var results []models.ValidationResult
+	host, port := splitHostPort(link.Host)
+	if port == "" {
+		port = "443"
+	}
 
 	if len(target.AssociatedDomains) == 0 {
 		return append(results, models.ValidationResult{
 			Check:   prefix + " Associated Domains",
 			Status:  models.StatusFail,
 			Message: "No associated domains configured",
-			Detail:  fmt.Sprintf("Add 'applinks:%s' to your entitlements file", link.Host),
+			Detail:  fmt.Sprintf("Add 'applinks:%s' to your entitlements file", host),
 		})
 	}
 
@@ -266,35 +304,35 @@ func checkAssociatedDomains(target models.XcodeTarget, link *models.DeepLink, pr
 	})
 
 	// Does an applinks: entry cover this host?
-	if matched, matchedDomain := domainMatchesHost(target.AssociatedDomains, link.Host, "applinks"); matched {
+	if matched, matchedDomain := domainMatchesHost(target.AssociatedDomains, host, port, "applinks"); matched {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Host Registered",
 			Status:  models.StatusPass,
-			Message: fmt.Sprintf("'%s' covered by '%s'", link.Host, matchedDomain),
+			Message: fmt.Sprintf("'%s' covered by '%s'", host, matchedDomain),
 		})
 	} else {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Host Registered",
 			Status:  models.StatusFail,
-			Message: fmt.Sprintf("Host '%s' not found in associated domains", link.Host),
-			Detail:  fmt.Sprintf("Add 'applinks:%s' to %s", link.Host, target.EntitlementsPath),
+			Message: fmt.Sprintf("Host '%s' not found in associated domains", host),
+			Detail:  fmt.Sprintf("Add 'applinks:%s' to %s", host, target.EntitlementsPath) + unresolvedNote(target.AssociatedDomains),
 		})
 	}
 
 	// Common mistake: bare domain without applinks: prefix.
 	for _, d := range target.AssociatedDomains {
-		if d == link.Host || d == "https://"+link.Host {
+		if d == host || d == "https://"+host {
 			results = append(results, models.ValidationResult{
 				Check:   prefix + " Domain Format",
 				Status:  models.StatusFail,
 				Message: fmt.Sprintf("'%s' is missing the 'applinks:' prefix", d),
-				Detail:  fmt.Sprintf("Change to 'applinks:%s'", link.Host),
+				Detail:  fmt.Sprintf("Change to 'applinks:%s'", host),
 			})
 		}
 	}
 
 	// Informational: webcredentials also present for this host.
-	if _, wc := domainMatchesHost(target.AssociatedDomains, link.Host, "webcredentials"); wc != "" {
+	if _, wc := domainMatchesHost(target.AssociatedDomains, host, port, "webcredentials"); wc != "" {
 		results = append(results, models.ValidationResult{
 			Check:   prefix + " Web Credentials",
 			Status:  models.StatusInfo,
@@ -315,6 +353,15 @@ func checkURLSchemes(target models.XcodeTarget, link *models.DeepLink, prefix st
 			Status:  models.StatusFail,
 			Message: "Info.plist not found — cannot verify URL scheme registration",
 			Detail:  "Set INFOPLIST_FILE or GENERATE_INFOPLIST_FILE in build settings",
+		})
+	}
+
+	if target.InfoPlistError != "" {
+		return append(results, models.ValidationResult{
+			Check:   prefix + " Info.plist",
+			Status:  models.StatusFail,
+			Message: fmt.Sprintf("Cannot read %s", target.InfoPlistPath),
+			Detail:  target.InfoPlistError,
 		})
 	}
 
@@ -367,7 +414,7 @@ func checkURLSchemes(target models.XcodeTarget, link *models.DeepLink, prefix st
 			Check:   prefix + " Scheme Registered",
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("Scheme '%s://' is NOT registered", link.Scheme),
-			Detail:  fmt.Sprintf("Add '%s' to CFBundleURLSchemes in Info.plist", link.Scheme),
+			Detail:  fmt.Sprintf("Add '%s' to CFBundleURLSchemes in Info.plist", link.Scheme) + unresolvedNote(allSchemes),
 		})
 	}
 
@@ -375,6 +422,7 @@ func checkURLSchemes(target models.XcodeTarget, link *models.DeepLink, prefix st
 }
 
 func detectPlatform(path string) (string, error) {
+	path = filepath.Clean(path) // "App.xcodeproj/" from shell completion
 	if strings.HasSuffix(path, ".xcodeproj") {
 		return "ios", nil
 	}
@@ -436,9 +484,10 @@ func readDirNames(path string) ([]string, error) {
 
 // domainMatchesHost reports whether host is covered by any entry in domains
 // with the given service prefix ("applinks" or "webcredentials").
-// Handles exact match and wildcard (*.) entries.
+// Handles exact match and wildcard (*.) entries. An entry with a port matches only
+// links to that port.
 // Strips ?mode=developer suffixes added by Xcode Managed Capabilities.
-func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
+func domainMatchesHost(domains []string, host, port, prefix string) (bool, string) {
 	for _, d := range domains {
 		pfx := prefix + ":"
 		if !strings.HasPrefix(d, pfx) {
@@ -446,6 +495,11 @@ func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 		}
 		pattern := strings.TrimPrefix(d, pfx)
 		pattern = strings.SplitN(pattern, "?", 2)[0] // strip ?mode=developer
+
+		pattern, wantPort := splitHostPort(pattern)
+		if wantPort != "" && wantPort != port {
+			continue
+		}
 
 		if pattern == host {
 			return true, d
@@ -460,6 +514,22 @@ func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 	return false, ""
 }
 
+// splitHostPort splits "host[:port]", defaulting to an empty port.
+func splitHostPort(hostport string) (host, port string) {
+	u := url.URL{Host: hostport}
+	return u.Hostname(), u.Port()
+}
+
+// unresolvedNote explains a mismatch that may come from unknown build variables.
+func unresolvedNote(values []string) string {
+	for _, v := range values {
+		if strings.Contains(v, "$(") || strings.Contains(v, "${") {
+			return fmt.Sprintf(" (could not resolve %q, its real value may differ)", v)
+		}
+	}
+	return ""
+}
+
 func collectAllSchemes(urlSchemes []models.URLScheme) []string {
 	var all []string
 	for _, us := range urlSchemes {
@@ -471,12 +541,10 @@ func collectAllSchemes(urlSchemes []models.URLScheme) []string {
 func targetsWithScheme(targets []models.XcodeTarget, scheme string) []string {
 	var names []string
 	for _, t := range targets {
-		for _, us := range t.URLSchemes {
-			for _, s := range us.Schemes {
-				if strings.EqualFold(s, scheme) {
-					names = append(names, t.Name)
-				}
-			}
+		if slices.ContainsFunc(collectAllSchemes(t.URLSchemes), func(s string) bool {
+			return strings.EqualFold(s, scheme)
+		}) {
+			names = append(names, t.Name)
 		}
 	}
 	return names

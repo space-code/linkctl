@@ -4,7 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/space-code/linkctl/internal/models"
+	"github.com/space-code/linkctl/internal/parser"
 )
 
 func TestDetectPlatform(t *testing.T) {
@@ -52,5 +57,110 @@ func TestScanProject_AndroidNotSupported(t *testing.T) {
 	}
 	if _, err := ScanProject(root); !errors.Is(err, ErrAndroidNotSupported) {
 		t.Fatalf("expected ErrAndroidNotSupported, got: %v", err)
+	}
+}
+
+const appType = "com.apple.product-type.application"
+
+func app(name string, domains, schemes []string) models.XcodeTarget {
+	t := models.XcodeTarget{
+		Name: name, ProductType: appType,
+		EntitlementsPath: name + ".entitlements", InfoPlistPath: "Info.plist",
+		AssociatedDomains: domains,
+	}
+	for _, s := range schemes {
+		t.URLSchemes = append(t.URLSchemes, models.URLScheme{Schemes: []string{s}})
+	}
+	return t
+}
+
+// resultsWith runs the iOS checks and returns those with the given status.
+func resultsWith(t *testing.T, status models.Status, rawLink, filter string, targets ...models.XcodeTarget) []string {
+	t.Helper()
+	link, err := parser.Parse(rawLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range checkIOS(&models.XcodeProject{Targets: targets}, link, filter) {
+		if r.Status == status {
+			out = append(out, r.Check+": "+r.Message+" "+r.Detail)
+		}
+	}
+	return out
+}
+
+func TestCheckIOS_ChecksOnlyAppsByDefault(t *testing.T) {
+	main := app("MyApp", []string{"applinks:example.com"}, nil)
+	others := []models.XcodeTarget{
+		{Name: "MyWidget", ProductType: "com.apple.product-type.app-extension"},
+		{Name: "MyKit", ProductType: "com.apple.product-type.framework"},
+		{Name: "MyClip", ProductType: appType + ".on-demand-install-capable"},
+		{Name: "MyWatch", ProductType: appType, WatchOS: true},
+	}
+
+	if got := resultsWith(t, models.StatusFail, "https://example.com/a", "", append(others, main)...); len(got) != 0 {
+		t.Errorf("unexpected failures: %v", got)
+	}
+	if got := resultsWith(t, models.StatusFail, "https://example.com/a", "MyWidget", append(others, main)...); len(got) == 0 {
+		t.Error("expected an explicitly selected target to be checked")
+	}
+	if got := resultsWith(t, models.StatusFail, "https://example.com/a", "", others...); len(got) != 1 || !strings.Contains(got[0], "No iOS app target") {
+		t.Errorf("expected a failure without app targets, got: %v", got)
+	}
+}
+
+func TestCheckIOS_Ports(t *testing.T) {
+	tests := []struct {
+		domain, link string
+		ok           bool
+	}{
+		{"applinks:example.com", "https://example.com:443/x", true},
+		{"applinks:example.com:443", "https://example.com/x", true},
+		{"applinks:example.com:8443", "https://example.com:8443/x", true},
+		{"applinks:example.com:8443", "https://example.com/x", false},
+		{"applinks:*.example.com?mode=developer", "https://a.example.com:443/x", true},
+	}
+	for _, tt := range tests {
+		got := resultsWith(t, models.StatusFail, tt.link, "", app("MyApp", []string{tt.domain}, nil))
+		if (len(got) == 0) != tt.ok {
+			t.Errorf("%s with %s: failures = %v, want ok = %v", tt.link, tt.domain, got, tt.ok)
+		}
+	}
+}
+
+func TestCheckIOS_MissingFiles(t *testing.T) {
+	target := app("MyApp", nil, nil)
+	target.EntitlementsError = "no such file"
+	target.InfoPlistError = "no such file"
+
+	if got, want := resultsWith(t, models.StatusFail, "https://example.com/x", "", target), []string{"[MyApp] Entitlements: Cannot read MyApp.entitlements no such file"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := resultsWith(t, models.StatusFail, "myapp://x", "", target); len(got) != 2 || !strings.Contains(got[1], "Cannot read Info.plist") {
+		t.Errorf("unexpected failures: %v", got)
+	}
+}
+
+func TestCheckIOS_UnresolvedVariableIsExplained(t *testing.T) {
+	got := resultsWith(t, models.StatusFail, "myapp://x", "", app("MyApp", nil, []string{"$(APP_SCHEME)"}))
+	if len(got) != 1 || !strings.Contains(got[0], `could not resolve "$(APP_SCHEME)"`) {
+		t.Errorf("unexpected failures: %v", got)
+	}
+}
+
+func TestCheckIOS_SchemeConflict(t *testing.T) {
+	twice := app("MyApp", nil, []string{"myapp", "myapp"})
+	if got := resultsWith(t, models.StatusWarning, "myapp://x", "", twice); len(got) != 0 {
+		t.Errorf("a single target cannot conflict with itself: %v", got)
+	}
+	if got := resultsWith(t, models.StatusWarning, "myapp://x", "", twice, app("Other", nil, []string{"myapp"})); len(got) != 1 {
+		t.Errorf("expected one conflict warning, got: %v", got)
+	}
+}
+
+func TestDetectPlatform_TrailingSlash(t *testing.T) {
+	if got, err := detectPlatform("MyApp.xcodeproj/"); err != nil || got != "ios" {
+		t.Errorf("detectPlatform() = %q, %v", got, err)
 	}
 }

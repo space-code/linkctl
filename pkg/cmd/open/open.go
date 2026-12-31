@@ -3,8 +3,6 @@ package open
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"strings"
 
 	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/parser"
@@ -95,18 +93,10 @@ func run(f *cmdutil.Factory, xcrun simulator.Runner, rawLink string, opts *optio
 
 // normalizeLink adds https:// to links without a scheme, like the other commands.
 // Links with a scheme are passed through untouched, because the app under test
-// must receive exactly what the user typed (parser.Parse lowercases the host).
+// must receive exactly what the user typed (DeepLink.Raw has a lowercase host).
 func normalizeLink(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if !strings.Contains(raw, "://") {
-		link, err := parser.Parse(raw)
-		if err != nil {
-			return "", err
-		}
-		return link.Raw, nil
-	}
-	if _, err := url.Parse(raw); err != nil {
+	if _, err := parser.Parse(raw); err != nil {
 		return "", err
 	}
-	return raw, nil
+	return parser.WithScheme(raw), nil
 }
