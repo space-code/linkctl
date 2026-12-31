@@ -3,6 +3,7 @@ package validator
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/space-code/linkctl/internal/parser"
 )
 
 const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
@@ -40,10 +43,18 @@ func (r *Result) HasErrors() bool {
 	return false
 }
 
-func ValidateDeepLink(rawURL string) (*Result, error) {
+// ValidateDeepLink checks the server-side configuration for a link. A nil transport
+// means http.DefaultTransport.
+func ValidateDeepLink(rawURL string, transport http.RoundTripper) (*Result, error) {
+	link, err := parser.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid link: %w", err)
+	}
+	rawURL = link.Raw // the scheme may have been omitted
+
 	parsedURL, err := url.Parse(rawURL)
-	if err != nil || parsedURL.Host == "" {
-		return nil, fmt.Errorf("invalid URL: %s", rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid link: %w", err)
 	}
 
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
@@ -61,22 +72,21 @@ func ValidateDeepLink(rawURL string) (*Result, error) {
 	}
 
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Transport: transport,
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true, //nolint:gosec
-			},
-		},
 	}
 
-	scheme := parsedURL.Scheme
+	// iOS fetches the file over HTTPS only, whatever the scheme of the link is. The
+	// port of an http link belongs to another service.
 	host := parsedURL.Host
-
-	aasaURL := fmt.Sprintf("%s://%s/.well-known/apple-app-site-association", scheme, host)
-	checkAASA(client, aasaURL, result)
+	if parsedURL.Scheme == "http" {
+		host = strings.TrimSuffix(host, ":"+parsedURL.Port())
+	}
+	aasaURL := url.URL{Scheme: "https", Host: host, Path: "/.well-known/apple-app-site-association"}
+	checkAASA(client, aasaURL.String(), result)
 
 	result.Valid = !result.HasErrors()
 	return result, nil
@@ -85,10 +95,12 @@ func ValidateDeepLink(rawURL string) (*Result, error) {
 func checkAASA(client *http.Client, targetURL string, res *Result) {
 	resp, err := client.Get(targetURL)
 	if err != nil {
-		res.Issues = append(res.Issues, Issue{
-			Level:   "error",
-			Message: fmt.Sprintf("Failed to fetch AASA: %v", err),
-		})
+		message := fmt.Sprintf("Failed to fetch AASA: %v", err)
+		var certErr *tls.CertificateVerificationError
+		if errors.As(err, &certErr) {
+			message = fmt.Sprintf("SSL certificate is not valid, iOS will not load AASA: %v", certErr.Err)
+		}
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: message})
 		return
 	}
 	defer resp.Body.Close()
@@ -146,8 +158,8 @@ func checkAASA(client *http.Client, targetURL string, res *Result) {
 	applinksRaw, ok := aasaContent["applinks"]
 	if !ok {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "warning",
-			Message: "AASA JSON does not contain 'applinks' key",
+			Level:   "error",
+			Message: "AASA JSON does not contain 'applinks' key, no universal link can open the app",
 		})
 		return
 	}
@@ -200,8 +212,8 @@ func validateAASAApplinksDetails(applinks map[string]interface{}, res *Result) {
 
 	if len(detailsList) == 0 {
 		res.Issues = append(res.Issues, Issue{
-			Level:   "warning",
-			Message: "'details' array in AASA is empty",
+			Level:   "error",
+			Message: "'details' in AASA lists no apps, no universal link can open the app",
 		})
 		return
 	}

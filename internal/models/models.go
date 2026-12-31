@@ -125,14 +125,20 @@ type XcodeProject struct {
 
 // XcodeTarget is one PBXNativeTarget within an Xcode project.
 type XcodeTarget struct {
-	Name     string `json:"name"`
-	BundleID string `json:"bundle_id,omitempty"`
+	Name        string `json:"name"`
+	BundleID    string `json:"bundle_id,omitempty"`
+	ProductType string `json:"product_type,omitempty"` // e.g. "com.apple.product-type.application"
+	WatchOS     bool   `json:"watch_os,omitempty"`
 
 	// Paths are project-relative (e.g. "MyApp/MyApp.entitlements").
 	EntitlementsPath string `json:"entitlements_path,omitempty"`
 	InfoPlistPath    string `json:"info_plist_path,omitempty"`
 
-	// AssociatedDomains are raw entitlement values: "applinks:example.com",
+	// Set when the file at the path above is missing or unreadable.
+	EntitlementsError string `json:"entitlements_error,omitempty"`
+	InfoPlistError    string `json:"info_plist_error,omitempty"`
+
+	// AssociatedDomains are entitlement values with build variables expanded: "applinks:example.com",
 	// "webcredentials:example.com", "applinks:*.example.com?mode=developer", …
 	AssociatedDomains []string    `json:"associated_domains,omitempty"`
 	URLSchemes        []URLScheme `json:"url_schemes,omitempty"`

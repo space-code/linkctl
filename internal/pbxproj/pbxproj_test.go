@@ -3,8 +3,11 @@ package pbxproj_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/space-code/linkctl/internal/models"
 	"github.com/space-code/linkctl/internal/pbxproj"
 )
 
@@ -26,12 +29,23 @@ const mockPbxproj = `<?xml version="1.0" encoding="UTF-8"?>
 			<string>PBXProject</string>
 			<key>buildConfigurationList</key>
 			<string>PROJECT_CONFIG_LIST</string>
+			<key>mainGroup</key>
+			<string>MAIN_GROUP</string>
 			<key>targets</key>
 			<array>
 				<string>TARGET_ID</string>
 			</array>
 			<key>attributes</key>
 			<dict/>
+		</dict>
+		<key>MAIN_GROUP</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXGroup</string>
+			<key>children</key>
+			<array/>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>PROJECT_CONFIG_LIST</key>
 		<dict>
@@ -322,5 +336,122 @@ func TestParseXcodeProject_DefaultFallback(t *testing.T) {
 	target := result.Targets[0]
 	if target.BundleID != "com.example.myapp" {
 		t.Errorf("expected default config to parse Release (com.example.myapp), got bundle ID '%s'", target.BundleID)
+	}
+}
+
+func TestParseXcodeProject_UnknownConfiguration(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+
+	_, err := pbxproj.ParseXcodeProject(projDir, "Staging")
+	if err == nil {
+		t.Fatal("expected an error for an unknown configuration")
+	}
+	if !strings.Contains(err.Error(), "available: Release, Debug") {
+		t.Errorf("expected the error to list available configurations, got: %v", err)
+	}
+}
+
+// rewrite replaces text in a file of the mock project.
+func rewrite(t *testing.T, path, old, replacement string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), old) {
+		t.Fatalf("%s does not contain %q", path, old)
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), old, replacement)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func parseRelease(t *testing.T, path string) models.XcodeTarget {
+	t.Helper()
+	result, err := pbxproj.ParseXcodeProject(path, "Release")
+	if err != nil {
+		t.Fatalf("ParseXcodeProject failed: %v", err)
+	}
+	return result.Targets[0]
+}
+
+func TestParseXcodeProject_ExpandsBuildVariables(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	pbx := filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj")
+	rewrite(t, pbx, "<string>MyApp.entitlements</string>", "<string>$(SRCROOT)/$(TARGET_NAME).entitlements</string><key>APP_DOMAIN</key><string>${SUBDOMAIN}.example.com</string><key>SUBDOMAIN</key><string>app</string>")
+	rewrite(t, filepath.Join(projDir, "MyApp.entitlements"), "applinks:example.com", "applinks:$(APP_DOMAIN)")
+	rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>myapp</string>", "<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><string>$(UNKNOWN)</string>")
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsPath != "MyApp.entitlements" {
+		t.Errorf("unexpected entitlements path: %s", target.EntitlementsPath)
+	}
+	if want := []string{"applinks:app.example.com"}; !slices.Equal(target.AssociatedDomains, want) {
+		t.Errorf("associated domains = %v, want %v", target.AssociatedDomains, want)
+	}
+	if want := []string{"com.example.myapp", "$(UNKNOWN)"}; !slices.Equal(target.URLSchemes[0].Schemes, want) {
+		t.Errorf("schemes = %v, want %v", target.URLSchemes[0].Schemes, want)
+	}
+}
+
+func TestParseXcodeProject_ReportsMissingFiles(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	for _, name := range []string{"MyApp.entitlements", "Info.plist"} {
+		if err := os.Remove(filepath.Join(projDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsError == "" || target.InfoPlistError == "" {
+		t.Errorf("expected errors for missing files, got: %+v", target)
+	}
+}
+
+func TestParseXcodeProject_TrailingSlash(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+
+	if target := parseRelease(t, filepath.Join(projDir, "Mock.xcodeproj")+"/"); target.Name != "MyApp" {
+		t.Errorf("unexpected target: %+v", target)
+	}
+}
+
+func TestParseXcodeProject_ConfigurationVariable(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<string>MyApp.entitlements</string>", "<string>MyApp-$(CONFIGURATION).entitlements</string>")
+	if err := os.Rename(filepath.Join(projDir, "MyApp.entitlements"), filepath.Join(projDir, "MyApp-Release.entitlements")); err != nil {
+		t.Fatal(err)
+	}
+
+	target := parseRelease(t, projDir)
+	if target.EntitlementsPath != "MyApp-Release.entitlements" || target.EntitlementsError != "" {
+		t.Errorf("unexpected target: %+v", target)
+	}
+}
+
+func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
+	tests := map[string]string{
+		"com.example.$(PRODUCT_NAME:rfc1034identifier)": "com.example.MyApp",
+		"$(PRODUCT_NAME).app":                           "MyApp.app",
+		"$(PRODUCT_BUNDLE_IDENTIFIER)":                  "",
+	}
+	for raw, want := range tests {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			projDir, cleanup := createMockProject(t)
+			defer cleanup()
+			// xcodebuild reports an empty PRODUCT_NAME unless the target sets it, as Xcode's templates do.
+			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>PRODUCT_NAME</key><string>$(TARGET_NAME)</string><key>UNUSED</key>")
+			rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>com.example.myapp</string>", "<string>"+raw+"</string>")
+
+			if got := parseRelease(t, projDir).BundleID; got != want {
+				t.Errorf("bundle ID = %q, want %q", got, want)
+			}
+		})
 	}
 }

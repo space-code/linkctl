@@ -7,9 +7,7 @@ INSTALL_PREFIX  ?= /usr/local/bin
 
 # Version info baked into binary at link time
 VERSION  := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-DATE     := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
-LDFLAGS  := -ldflags "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
+LDFLAGS  := -ldflags "-s -w -X github.com/space-code/linkctl/internal/build.Version=$(VERSION)"
 
 # Go toolchain
 GO       := go
@@ -163,7 +161,7 @@ update-deps:
 	$(GO) mod tidy
 	@echo "$(GREEN)✓ Dependencies updated$(NC)"
 
-## tools: Install dev tools via mise (see .mise.toml)
+## tools: Install dev tools via mise (see mise.toml)
 .PHONY: tools
 tools:
 	@echo "$(BLUE)Installing dev tools via mise...$(NC)"
@@ -174,7 +172,7 @@ tools:
 		exit 1; \
 	fi
 	mise install
-	@echo "$(GREEN)✓ Tools installed (versions pinned in .mise.toml)$(NC)"
+	@echo "$(GREEN)✓ Tools installed (versions pinned in mise.toml)$(NC)"
 
 ## install: Build and install binary to INSTALL_PREFIX (default: /usr/local/bin)
 .PHONY: install
@@ -239,5 +237,4 @@ help:
 	@echo "Variables:"
 	@echo "  $(BLUE)INSTALL_PREFIX$(NC)  Install path (default: /usr/local/bin)"
 	@echo "  $(BLUE)VERSION$(NC)         $(VERSION)"
-	@echo "  $(BLUE)COMMIT$(NC)          $(COMMIT)"
 	@echo ""

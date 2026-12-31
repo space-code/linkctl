@@ -1,4 +1,4 @@
-package validate_test
+package validate
 
 import (
 	"bytes"
@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/space-code/linkctl/pkg/cmd/validate"
 	"github.com/space-code/linkctl/pkg/cmdutil"
 	"github.com/space-code/linkctl/pkg/iostreams"
 )
@@ -28,13 +27,11 @@ func newFactory(t *testing.T) (*cmdutil.Factory, *bytes.Buffer) {
 }
 
 func createMockValidationServer() *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/apple-app-site-association":
-			fmt.Fprintln(w, `{"applinks": {"details": []}}`)
-		case "/.well-known/assetlinks.json":
-			fmt.Fprintln(w, `[{"relation": ["delegate_permission/common.handle_all_urls"]}]`)
+			fmt.Fprintln(w, `{"applinks": {"details": [{"appIDs": ["ABCDE12345.com.example.app"], "components": [{"/": "/*"}]}]}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -43,7 +40,7 @@ func createMockValidationServer() *httptest.Server {
 
 func TestValidateCmd_MissingArgs(t *testing.T) {
 	f, _ := newFactory(t)
-	cmd := validate.NewCmdValidate(f)
+	cmd := NewCmdValidate(f)
 	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected error when link argument is missing")
@@ -52,7 +49,7 @@ func TestValidateCmd_MissingArgs(t *testing.T) {
 
 func TestValidateCmd_TooManyArgs(t *testing.T) {
 	f, _ := newFactory(t)
-	cmd := validate.NewCmdValidate(f)
+	cmd := NewCmdValidate(f)
 	cmd.SetArgs([]string{"https://example.com/1", "https://example.com/2"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected error when passing more than 1 argument")
@@ -61,7 +58,7 @@ func TestValidateCmd_TooManyArgs(t *testing.T) {
 
 func TestValidateCmd_UnknownFlag(t *testing.T) {
 	f, _ := newFactory(t)
-	cmd := validate.NewCmdValidate(f)
+	cmd := NewCmdValidate(f)
 	cmd.SetArgs([]string{"https://example.com", "--invalid-flag"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected error for unknown flag")
@@ -73,7 +70,7 @@ func TestValidateCmd_Execution_JSON(t *testing.T) {
 	defer ts.Close()
 
 	f, stdout := newFactory(t)
-	cmd := validate.NewCmdValidate(f)
+	cmd := newCmdValidate(f, ts.Client().Transport)
 
 	targetURL := ts.URL + "/profile"
 	cmd.SetArgs([]string{targetURL, "--json"})
@@ -102,7 +99,7 @@ func TestValidateCmd_Execution_TextOutput(t *testing.T) {
 	defer ts.Close()
 
 	f, stdout := newFactory(t)
-	cmd := validate.NewCmdValidate(f)
+	cmd := newCmdValidate(f, ts.Client().Transport)
 
 	targetURL := ts.URL + "/profile"
 	cmd.SetArgs([]string{targetURL})

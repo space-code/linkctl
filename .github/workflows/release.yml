@@ -1,0 +1,57 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: '1.26.x'
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags and history for the version and release notes
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true # ship the latest standard library security fixes
+          cache: true
+
+      - name: Install git-cliff
+        uses: jdx/mise-action@v5
+        with:
+          install_args: git-cliff
+
+      - name: Run all tests
+        run: make test
+
+      - name: Build binaries
+        run: make release VERSION="$GITHUB_REF_NAME"
+
+      - name: Create checksums
+        working-directory: dist
+        run: shasum -a 256 linkctl-* > checksums.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git-cliff --current --strip all --output "$RUNNER_TEMP/notes.md"
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          # ${a[@]+...}: bash 3.2 on macOS treats an empty array as unset under set -u.
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            ${prerelease[@]+"${prerelease[@]}"}

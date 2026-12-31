@@ -1,12 +1,12 @@
-package devices_test
+package devices
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
-	"github.com/space-code/linkctl/pkg/cmd/devices"
 	"github.com/space-code/linkctl/pkg/cmdutil"
 	"github.com/space-code/linkctl/pkg/iostreams"
 )
@@ -25,9 +25,42 @@ func newFactory(t *testing.T) (*cmdutil.Factory, *bytes.Buffer) {
 	return f, stdout
 }
 
+func oneBooted(...string) ([]byte, error) {
+	return []byte(`{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"udid":"AAA","name":"iPhone 17","state":"Booted","isAvailable":true}]}}`), nil
+}
+
+func TestDevicesCmd_LookupFailure(t *testing.T) {
+	broken := func(...string) ([]byte, error) { return nil, errors.New("simctl is broken") }
+
+	f, stdout := newFactory(t)
+	cmd := newCmdDevices(f, broken)
+	cmd.SetArgs([]string{})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "simctl is broken") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if strings.Contains(stdout.String(), "No iOS devices found") {
+		t.Error("a failed lookup must not be reported as an empty list")
+	}
+
+	f, stdout = newFactory(t)
+	cmd = newCmdDevices(f, broken)
+	cmd.SilenceUsage = true // cobra prints usage to the process stdout otherwise
+	cmd.SetArgs([]string{"--json"})
+	if err := cmd.Execute(); err == nil {
+		t.Error("expected an error in JSON mode")
+	}
+	var result devicesJSON
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("output is not valid JSON: %v\ngot: %s", err, stdout)
+	}
+	if result.IOS == nil || !strings.Contains(result.Error, "simctl is broken") {
+		t.Errorf("unexpected result: %+v", result)
+	}
+}
+
 func TestDevicesCmd_NoError(t *testing.T) {
 	f, _ := newFactory(t)
-	cmd := devices.NewCmdDevices(f)
+	cmd := newCmdDevices(f, oneBooted)
 	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -36,7 +69,7 @@ func TestDevicesCmd_NoError(t *testing.T) {
 
 func TestDevicesCmd_JSONOutput_HasAllKeys(t *testing.T) {
 	f, stdout := newFactory(t)
-	cmd := devices.NewCmdDevices(f)
+	cmd := newCmdDevices(f, oneBooted)
 	cmd.SetArgs([]string{"--json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -52,7 +85,7 @@ func TestDevicesCmd_JSONOutput_HasAllKeys(t *testing.T) {
 
 func TestDevicesCmd_UnknownFlag(t *testing.T) {
 	f, _ := newFactory(t)
-	cmd := devices.NewCmdDevices(f)
+	cmd := newCmdDevices(f, oneBooted)
 	cmd.SetArgs([]string{"--unknown"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatalf("unexpected error for unknown flag")
@@ -61,7 +94,7 @@ func TestDevicesCmd_UnknownFlag(t *testing.T) {
 
 func TestDevicesCmd_JSONOutput_Shape(t *testing.T) {
 	f, stdout := newFactory(t)
-	cmd := devices.NewCmdDevices(f)
+	cmd := newCmdDevices(f, oneBooted)
 	cmd.SetArgs([]string{"--json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -73,6 +106,10 @@ func TestDevicesCmd_JSONOutput_Shape(t *testing.T) {
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
 		t.Fatalf("output is not valid JSON: %v\ngot: %s", err, stdout.String())
+	}
+
+	if len(payload.IOS) != 1 || payload.IOS[0] != "iPhone 17 (AAA)" {
+		t.Errorf("unexpected devices: %v", payload.IOS)
 	}
 
 	for _, key := range []string{"xcrun"} {

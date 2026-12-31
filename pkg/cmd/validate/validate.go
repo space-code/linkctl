@@ -3,6 +3,7 @@ package validate
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/space-code/linkctl/internal/reporter"
@@ -16,6 +17,10 @@ type options struct {
 }
 
 func NewCmdValidate(f *cmdutil.Factory) *cobra.Command {
+	return newCmdValidate(f, nil)
+}
+
+func newCmdValidate(f *cmdutil.Factory, transport http.RoundTripper) *cobra.Command {
 	opts := &options{}
 
 	cmd := &cobra.Command{
@@ -31,7 +36,7 @@ Exits with code 0 when validation passes without errors, 1 otherwise.`,
   linkctl validate https://example.com/app/path --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			link := args[0]
-			return run(f, link, opts)
+			return run(f, transport, link, opts)
 		},
 	}
 
@@ -40,8 +45,8 @@ Exits with code 0 when validation passes without errors, 1 otherwise.`,
 	return cmd
 }
 
-func run(f *cmdutil.Factory, link string, opts *options) error {
-	result, err := validator.ValidateDeepLink(link)
+func run(f *cmdutil.Factory, transport http.RoundTripper, link string, opts *options) error {
+	result, err := validator.ValidateDeepLink(link, transport)
 	if err != nil {
 		return fmt.Errorf("validate: %w", err)
 	}

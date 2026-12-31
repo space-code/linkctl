@@ -25,7 +25,7 @@ func NewCmdCheck(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "check-app <link>",
 		Short:   "Validate a deep link against your app project configuration",
-		Long:    "Parses your app project and checks that it is correctly configured to handle the given deep link — without requiring a running simulator.",
+		Long:    "Parses your Xcode project and checks that it is correctly configured to handle the given deep link — without requiring a running simulator.",
 		Example: `linkctl check-app "myapp://profile" --project ./MyApp.xcodeproj`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -33,7 +33,7 @@ func NewCmdCheck(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVarP(&opts.project, "project", "p", ".", "Path to .xcodeproj or Android project directory")
+	cmd.Flags().StringVarP(&opts.project, "project", "p", ".", "Path to .xcodeproj or a directory containing one")
 	cmd.Flags().StringVarP(&opts.target, "target", "t", "", "Xcode target name to check (default: all targets)")
 	cmd.Flags().StringVarP(&opts.configuration, "configuration", "c", "", "Xcode build configuration name (e.g. Debug, Release)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Output results as JSON")
@@ -70,8 +70,6 @@ func run(f *cmdutil.Factory, rawLink string, opts *options) error {
 	// reporter.PrintBanner(w, cs)
 	reporter.PrintLinkInfo(w, cs, link)
 	reporter.PrintAppCheckReport(w, cs, report)
-
-	fmt.Println(report.Checks)
 
 	if !report.Summary.OK {
 		os.Exit(1)

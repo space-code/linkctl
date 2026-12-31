@@ -8,6 +8,8 @@ package parser
 import (
 	"fmt"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/space-code/linkctl/internal/models"
@@ -17,22 +19,17 @@ import (
 //
 // Input rules:
 //   - Empty / whitespace-only input → error.
-//   - Input without "://" is treated as a bare host and https:// is prepended,
+//   - Input without a scheme is treated as a bare host and https:// is prepended,
 //     so "example.com/path" becomes "https://example.com/path".
+//   - Only http(s) links need a host: "myapp:///path" and "myapp:path" are valid.
 //   - Scheme is lowercased; host is lowercased.
 //   - For duplicate query keys only the first value is kept.
 //   - Raw stores the normalised URL (scheme always present), never the
 //     original bare input, so callers always have a valid URL string.
 func Parse(rawLink string) (*models.DeepLink, error) {
-	rawLink = strings.TrimSpace(rawLink)
-	if rawLink == "" {
+	normalised := WithScheme(rawLink)
+	if normalised == "" {
 		return nil, fmt.Errorf("deep link cannot be empty")
-	}
-
-	// Inject https:// when the caller omits the scheme entirely.
-	normalised := rawLink
-	if !strings.Contains(rawLink, "://") {
-		normalised = "https://" + rawLink
 	}
 
 	u, err := url.Parse(normalised)
@@ -44,7 +41,7 @@ func Parse(rawLink string) (*models.DeepLink, error) {
 	if u.Scheme == "" {
 		return nil, fmt.Errorf("no scheme in %q", rawLink)
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" && classify(strings.ToLower(u.Scheme)) != models.LinkTypeCustomScheme {
 		return nil, fmt.Errorf("no host in %q", rawLink)
 	}
 
@@ -52,15 +49,55 @@ func Parse(rawLink string) (*models.DeepLink, error) {
 	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
 
+	path := u.Path
+	if u.Opaque != "" { // "myapp:path"
+		path = u.Opaque
+	}
+
 	return &models.DeepLink{
 		Raw:      u.String(),
 		Scheme:   u.Scheme,
 		Host:     u.Host,
-		Path:     u.Path,
+		Path:     path,
 		Query:    flattenQuery(u.Query()),
 		Fragment: u.Fragment,
 		Type:     classify(u.Scheme),
 	}, nil
+}
+
+var (
+	// "://" counts only before the path: "example.com/?u=https://x.com" has no scheme.
+	schemeSeparator = regexp.MustCompile(`^[^/?#]*://`)
+	schemePrefix    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+	hostWithPort    = regexp.MustCompile(`^(?:localhost|[^:/?#]*\.[^:/?#]*):(\d+)(?:[/?#]|$)`)
+)
+
+// WithScheme trims rawLink and prepends https:// when it has no scheme. A link
+// that has one is returned otherwise untouched. "example.com:8080" is a host with
+// a port, not a link with the scheme "example.com", but "tel:5551234" is a link.
+func WithScheme(rawLink string) string {
+	rawLink = strings.TrimSpace(rawLink)
+	hasScheme := schemeSeparator.MatchString(rawLink) ||
+		schemePrefix.MatchString(rawLink) && !startsWithHostPort(rawLink)
+	if rawLink == "" || hasScheme {
+		return rawLink
+	}
+	return "https://" + rawLink
+}
+
+func startsWithHostPort(s string) bool {
+	m := hostWithPort.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	_, err := strconv.ParseUint(m[1], 10, 16)
+	return err == nil
+}
+
+// HasCustomScheme reports whether link starts with a scheme other than http(s).
+func HasCustomScheme(link string) bool {
+	scheme := strings.ToLower(strings.TrimSuffix(schemePrefix.FindString(link), ":"))
+	return scheme != "" && classify(scheme) == models.LinkTypeCustomScheme
 }
 
 // classify assigns a LinkType from the scheme alone.

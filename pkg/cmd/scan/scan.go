@@ -21,19 +21,16 @@ func NewCmdScan(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan [project-path]",
 		Short: "List all deep link patterns registered in an app project",
-		Long: `Scans an Xcode or Android project and prints every deep link
-pattern the app can handle — Universal Links, App Links, and custom schemes.
- 
-Platform is detected automatically:
-  iOS     — looks for *.xcodeproj in the given directory
-  Android — looks for AndroidManifest.xml or build.gradle
- 
+		Long: `Scans an Xcode project and prints every deep link pattern the app can
+handle — Universal Links and custom schemes.
+
+Looks for *.xcodeproj in the given directory and one level below it.
+
 Exits with code 0 when at least one pattern is found, 1 otherwise.`,
 		Args: cobra.MaximumNArgs(1),
-		Example: `  deeplink scan
-  deeplink scan ./MyApp.xcodeproj
-  deeplink scan ./android/app
-  deeplink scan --json`,
+		Example: `  linkctl scan
+  linkctl scan ./MyApp.xcodeproj
+  linkctl scan --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project := "."
 			if len(args) > 0 {

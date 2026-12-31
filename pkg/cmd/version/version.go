@@ -11,9 +11,9 @@ import (
 
 func NewCmdVersion(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:    "version",
-		Short:  "Show linkctl version information",
-		Hidden: true,
+		Use:   "version",
+		Short: "Show linkctl version information",
+		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			fmt.Fprint(f.IOStreams.Out, cmd.Root().Annotations["versionInfo"])
 		},
