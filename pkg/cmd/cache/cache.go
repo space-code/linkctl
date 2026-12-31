@@ -15,7 +15,6 @@ type Options struct {
 
 	Platform   string
 	Device     string
-	Package    string
 	JSONOutput bool
 }
 
@@ -40,14 +39,22 @@ func newCmdCacheReset(f *cmdutil.Factory, xcrun simulator.Runner) *cobra.Command
 
 	cmd := &cobra.Command{
 		Use:   "cache-reset",
-		Short: "Reset Universal Links (iOS) or App Links (Android) cache on simulator/emulator",
-		Args:  cobra.NoArgs,
+		Short: "Clear the universal links cache of a booted iOS simulator",
+		Long: `Makes a booted iOS simulator forget the apple-app-site-association files it has
+cached, for example after the file on the server has changed.
+
+Apple's CDN has its own cache and may still serve an older file afterwards.
+
+Exits with code 0 when the cache was cleared, 1 otherwise.`,
+		Example: `  linkctl cache-reset --platform ios
+  linkctl cache-reset --platform ios --device "iPhone 17"`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCacheReset(xcrun, opts)
 		},
 	}
 
-	cmd.Flags().StringVarP(&opts.Platform, "platform", "p", "ios", "Platform to reset cache for ios")
+	cmd.Flags().StringVarP(&opts.Platform, "platform", "p", "ios", "Platform to clear the cache for, only ios is supported")
 	cmd.Flags().StringVarP(&opts.Device, "device", "d", "", "Name or UDID of a booted simulator (required when several are booted)")
 	cmd.Flags().BoolVar(&opts.JSONOutput, "json", false, "Output result as JSON")
 
