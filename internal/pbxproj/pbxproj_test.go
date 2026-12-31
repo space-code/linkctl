@@ -29,12 +29,23 @@ const mockPbxproj = `<?xml version="1.0" encoding="UTF-8"?>
 			<string>PBXProject</string>
 			<key>buildConfigurationList</key>
 			<string>PROJECT_CONFIG_LIST</string>
+			<key>mainGroup</key>
+			<string>MAIN_GROUP</string>
 			<key>targets</key>
 			<array>
 				<string>TARGET_ID</string>
 			</array>
 			<key>attributes</key>
 			<dict/>
+		</dict>
+		<key>MAIN_GROUP</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXGroup</string>
+			<key>children</key>
+			<array/>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>PROJECT_CONFIG_LIST</key>
 		<dict>
@@ -434,7 +445,8 @@ func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
 			t.Parallel()
 			projDir, cleanup := createMockProject(t)
 			defer cleanup()
-			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>UNUSED</key>")
+			// xcodebuild reports an empty PRODUCT_NAME unless the target sets it, as Xcode's templates do.
+			rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>PRODUCT_BUNDLE_IDENTIFIER</key>", "<key>PRODUCT_NAME</key><string>$(TARGET_NAME)</string><key>UNUSED</key>")
 			rewrite(t, filepath.Join(projDir, "Info.plist"), "<string>com.example.myapp</string>", "<string>"+raw+"</string>")
 
 			if got := parseRelease(t, projDir).BundleID; got != want {
