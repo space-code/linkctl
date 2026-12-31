@@ -17,6 +17,7 @@ Android App Links are not supported yet.
 - **Project Scan** - Lists every deep link pattern an Xcode project registers
 - **App Configuration Check** - Checks that a project is configured to handle a given link
 - **Server Validation** - Checks the `apple-app-site-association` (AASA) file on the server
+- **End-to-End Debugging** - Checks the app, the server and whether they agree on a link, in one command
 - **Simulator Control** - Opens links in a booted iOS simulator and clears its universal links cache
 - **Scriptable** - JSON output and exit codes for scripts and CI
 - **Cross-Platform** - Project and server checks also run on Linux and Windows
@@ -29,6 +30,7 @@ Android App Links are not supported yet.
   - [Build from Source](#build-from-source)
 - [Quick Start](#quick-start)
 - [Usage](#usage)
+  - [Debug a Link](#debug-a-link)
   - [Scan a Project](#scan-a-project)
   - [Check the App Configuration](#check-the-app-configuration)
   - [Validate the Server](#validate-the-server)
@@ -49,6 +51,7 @@ Android App Links are not supported yet.
 |---------|--------------|
 | `scan`, `check-app` | Any platform. With Xcode installed, build settings are resolved by `xcodebuild`; otherwise they are read directly from the project file, without `.xcconfig` files. |
 | `validate` | Any platform with network access |
+| `debug` | Same as `check-app`, and network access for universal links |
 | `open`, `devices`, `cache-reset` | macOS with Xcode |
 
 Building from source requires Go 1.26 or later.
@@ -80,20 +83,34 @@ make install   # installs to /usr/local/bin, override with INSTALL_PREFIX
 
 ## Quick Start
 
-Follow a universal link from the project to the simulator:
-
 ```sh
-# 1. Is the app configured for this link?
-linkctl check-app https://example.com/profile --project ./MyApp.xcodeproj
+# Are the app and the server configured for this link?
+linkctl debug https://example.com/profile --project ./MyApp.xcodeproj
 
-# 2. Is the server configured for universal links?
-linkctl validate https://example.com/profile
-
-# 3. Open the link in a booted simulator
+# Open the link in a booted simulator
 linkctl open https://example.com/profile
 ```
 
 ## Usage
+
+### Debug a Link
+
+Run the checks of `check-app` and `validate` together, then check that the AASA file lists your app and that its rules (`components` or `paths`) let the link open it:
+
+```sh
+linkctl debug https://example.com/profile --project ./MyApp.xcodeproj
+linkctl debug https://example.com/profile -p . --target MyApp --configuration Release
+```
+
+This finds problems that neither side shows on its own:
+
+```
+  ✓  [MyApp] App ID     'ABCDE12345.com.example.myapp' is listed in AASA on example.com
+  ✗  [MyApp] Link Path  '/profile' is excluded by the rule {"/":"/profile","exclude":true}
+        ↳ The link opens in the browser. The first matching rule wins, put a rule that allows the link before this one
+```
+
+Custom schemes have no server side, so only the app is checked for them.
 
 ### Scan a Project
 
@@ -159,6 +176,7 @@ linkctl cache-reset --platform ios --device "iPhone 17"
 
 | Command | Description | Example |
 |---------|-------------|---------|
+| `debug` | Checks a link in the project, on the server, and between the two | `linkctl debug https://example.com/profile -p .` |
 | `scan` | Lists every deep link pattern an Xcode project registers | `linkctl scan ./MyApp.xcodeproj` |
 | `check-app` | Checks that a project is configured to handle a given link | `linkctl check-app "myapp://profile" -p .` |
 | `validate` | Checks the AASA file on the server | `linkctl validate https://example.com/profile` |
@@ -216,13 +234,10 @@ jobs:
           make -C "$RUNNER_TEMP/linkctl" install INSTALL_PREFIX="$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Check the app configuration
+      - name: Check the links
         run: |
-          linkctl check-app "myapp://profile" --project ./MyApp.xcodeproj
-          linkctl check-app https://example.com/profile --project ./MyApp.xcodeproj
-
-      - name: Check the server
-        run: linkctl validate https://example.com/profile
+          linkctl debug https://example.com/profile --project ./MyApp.xcodeproj
+          linkctl debug "myapp://profile" --project ./MyApp.xcodeproj
 ```
 
 `ubuntu-latest` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).
@@ -231,9 +246,9 @@ These checks cover the configuration that lets a link open the app. To check whi
 
 ## Limitations
 
-- Without `--target`, `check-app` checks the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
-- `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it.
-- `validate` requests the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version.
+- Without `--target`, `check-app` and `debug` check the iOS app targets only. Extensions, frameworks, watch apps and App Clips are checked when you name them.
+- `validate` checks the AASA file itself. It does not check whether the link's path matches the rules in it, use `debug` for that.
+- `validate` and `debug` request the file directly from your server, while iOS loads it through Apple's CDN, which may still serve an older version.
 - `open` reports that the simulator accepted the link, not which app opened it.
 - `cache-reset` clears the simulator's cache only. Apple's CDN may still serve an older AASA file afterwards.
 
