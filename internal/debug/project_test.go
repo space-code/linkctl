@@ -1,0 +1,173 @@
+package debug
+
+import (
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/space-code/linkctl/internal/models"
+	"github.com/space-code/linkctl/internal/validator"
+)
+
+const (
+	listsApp = `"appID": "ABCDE12345.com.example.app", `
+	listsDev = `"appID": "ABCDE12345.com.example.app.dev", `
+)
+
+// site serves AASA files with one entry each. Keys are hosts, and "cdn:<host>" for a copy
+// on Apple's CDN that differs from the file of the host. Other files are missing.
+func site(entries map[string]string) roundTripper {
+	return func(r *http.Request) (*http.Response, error) {
+		entry := entries[r.URL.Host]
+		if r.URL.Host == validator.CDNHost {
+			host := strings.TrimPrefix(r.URL.Path, "/a/v1/")
+			var ok bool
+			if entry, ok = entries["cdn:"+host]; !ok {
+				entry = entries[host]
+			}
+		}
+		res := &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}
+		if entry != "" {
+			res.StatusCode = http.StatusOK
+			res.Header.Set("Content-Type", "application/json")
+			res.Body = io.NopCloser(strings.NewReader(`{"applinks": {"details": [{` + entry + `}]}}`))
+		}
+		return res, nil
+	}
+}
+
+func projectTarget(name, bundleID string, domains, schemes []string) models.XcodeTarget {
+	target := models.XcodeTarget{Name: name, BundleID: bundleID, TeamID: "ABCDE12345", AssociatedDomains: domains}
+	if len(schemes) > 0 {
+		target.URLSchemes = []models.URLScheme{{Schemes: schemes}}
+	}
+	return target
+}
+
+func checkStatuses(checks []models.ValidationResult) string {
+	out := make([]string, len(checks))
+	for i, c := range checks {
+		out[i] = c.Check + "=" + string(c.Status)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestCheckProject_Domain(t *testing.T) {
+	tests := []struct {
+		name    string
+		domain  string
+		entries map[string]string
+		ok      bool
+		want    string
+		text    string
+	}{
+		{"works", "example.com", map[string]string{"example.com": listsApp + `"paths": ["NOT /a", "/b/*"]`}, true, "App ID=PASS Rules=PASS Apple CDN=PASS", "These links open the app: /b/* Excluded: /a"},
+		{"wildcard uses the base domain", "*.example.com", map[string]string{"example.com": listsApp + `"paths": ["*"]`}, true, "App ID=PASS Rules=PASS Apple CDN=PASS", "same rules"},
+		{"no file", "example.com", nil, false, "AASA=FAIL", "404"},
+		{"another app", "example.com", map[string]string{"example.com": listsDev + `"paths": ["*"]`}, false, "App ID=FAIL", "is not listed"},
+		{"everything is excluded", "example.com", map[string]string{"example.com": listsApp + `"paths": ["NOT *", "/a"]`}, false, "App ID=PASS Rules=FAIL", "No rule lets a link open the app"},
+		{"no rules", "example.com", map[string]string{"example.com": `"appID": "ABCDE12345.com.example.app"`}, true, "AASA=WARN App ID=PASS Rules=WARN Apple CDN=PASS", "no 'components' or 'paths'"},
+		{"no copy", "example.com", map[string]string{"example.com": listsApp + `"paths": ["*"]`, "cdn:example.com": ""}, true, "App ID=PASS Rules=PASS Apple CDN=WARN", "no usable copy: AASA HTTP status 404"},
+		{"old copy without the app", "example.com", map[string]string{"example.com": listsApp + `"paths": ["*"]`, "cdn:example.com": listsDev + `"paths": ["*"]`}, true, "App ID=PASS Rules=PASS Apple CDN=WARN", "'com.example.app' is not listed in AASA on Apple CDN"},
+		{"old copy excludes everything", "example.com", map[string]string{"example.com": listsApp + `"paths": ["*"]`, "cdn:example.com": listsApp + `"paths": []`}, true, "App ID=PASS Rules=PASS Apple CDN=WARN", "No rule there"},
+		{"old copy with other rules", "example.com", map[string]string{"example.com": listsApp + `"paths": ["/new"]`, "cdn:example.com": listsApp + `"paths": ["/old"]`}, true, "App ID=PASS Rules=PASS Apple CDN=WARN", "open the app there: /old"},
+		{"only the copy works", "example.com", map[string]string{"cdn:example.com": listsApp + `"paths": ["*"]`}, false, "AASA=FAIL Apple CDN=WARN", "still open the app"},
+		{"CDN is not used", "example.com?mode=developer", map[string]string{"example.com": listsApp + `"paths": ["*"]`, "cdn:example.com": ""}, true, "App ID=PASS Rules=PASS", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			report := checkProject([]models.XcodeTarget{
+				projectTarget("MyApp", "com.example.app", []string{"applinks:" + tt.domain}, nil),
+			}, site(tt.entries))
+
+			domain := report.Targets[0].Domains[0]
+			var text strings.Builder
+			for _, c := range domain.Checks {
+				text.WriteString(c.Message + " " + c.Detail + " ")
+			}
+			if report.OK != tt.ok || domain.OK != tt.ok || checkStatuses(domain.Checks) != tt.want || !strings.Contains(text.String(), tt.text) {
+				t.Errorf("ok = %v, %+v, want ok = %v, %s with %q", report.OK, domain, tt.ok, tt.want, tt.text)
+			}
+		})
+	}
+}
+
+func TestCheckProject_Targets(t *testing.T) {
+	var mu sync.Mutex
+	requests := map[string]int{}
+	files := site(map[string]string{
+		"example.com": listsApp + `"paths": ["*"]}, {` + listsDev + `"paths": ["*"]`,
+	})
+	transport := roundTripper(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		requests[r.URL.String()]++
+		mu.Unlock()
+		return files(r)
+	})
+
+	report := checkProject([]models.XcodeTarget{
+		projectTarget("App", "com.example.app", []string{"applinks:example.com"}, []string{"myapp", "app-only"}),
+		projectTarget("Dev", "com.example.app.dev", []string{"applinks:example.com"}, []string{"MyApp"}),
+		projectTarget("Tool", "com.example.tool", nil, nil),
+	}, transport)
+
+	if !report.OK {
+		t.Errorf("unexpected failure: %+v", report)
+	}
+	for url, n := range requests {
+		if n != 1 {
+			t.Errorf("%s was requested %d times", url, n)
+		}
+	}
+	var got []string
+	for _, target := range report.Targets {
+		got = append(got, checkStatuses(target.Checks))
+	}
+	want := []string{"URL Schemes=PASS Scheme Conflict=WARN", "URL Schemes=PASS Scheme Conflict=WARN", "Deep Links=INFO"}
+	if !slices.Equal(got, want) {
+		t.Errorf("checks = %q, want %q", got, want)
+	}
+}
+
+func TestCheckProject_NothingRegistered(t *testing.T) {
+	report := checkProject([]models.XcodeTarget{projectTarget("App", "com.example.app", []string{"webcredentials:example.com"}, nil)}, site(nil))
+	if report.OK {
+		t.Error("a project without deep links must not pass")
+	}
+}
+
+// iOS uses the rules of a wildcard when the file of an exact domain has none.
+func TestCheckProject_WildcardCoversExactDomain(t *testing.T) {
+	domains := []string{"applinks:shop.example.com", "applinks:*.example.com"}
+	for name, tt := range map[string]struct {
+		base string
+		ok   bool
+		want string
+	}{
+		"working wildcard": {listsApp + `"paths": ["*"]`, true, "AASA=WARN"},
+		"broken wildcard":  {listsDev + `"paths": ["*"]`, false, "AASA=FAIL"},
+	} {
+		report := checkProject([]models.XcodeTarget{projectTarget("App", "com.example.app", domains, nil)}, site(map[string]string{"example.com": tt.base}))
+		if got := checkStatuses(report.Targets[0].Domains[0].Checks); report.OK != tt.ok || got != tt.want {
+			t.Errorf("%s: ok = %v, checks %s, want ok = %v, %s", name, report.OK, got, tt.ok, tt.want)
+		}
+	}
+}
+
+func TestRunProject(t *testing.T) {
+	report, err := RunProject(Options{Project: fixture, Configuration: "Release"},
+		site(map[string]string{"example.com": `"appID": "ABCDE12345.com.example.myapp", "paths": ["*"]`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.OK || len(report.Targets) != 1 || len(report.Targets[0].Domains) != 1 || !strings.HasSuffix(report.Project, "project.pbxproj") {
+		t.Errorf("unexpected report: %+v", report)
+	}
+	if _, err := RunProject(Options{Project: t.TempDir()}, nil); err == nil {
+		t.Error("expected an error for a directory without a project")
+	}
+}

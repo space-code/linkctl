@@ -220,3 +220,16 @@ func TestValidateDeepLink_MalformedRules(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesFor(t *testing.T) {
+	res := validate(t, `{"details": [
+		{"appID": "`+testAppID+`", "components": [{"/": "/a", "comment": "x"}, {"/": "/b", "exclude": true}, {"/": "/c", "?": {"n": "1"}}, {}, {"/": "/unused"}]},
+		{"appID": "X.y", "paths": ["/other"]}]}`)
+	got := res.RulesFor(testAppID)
+	if !got.Defined || strings.Join(got.Opens, " ") != `/a {"/":"/c","?":{"n":"1"}} *` || strings.Join(got.Excluded, " ") != "/b" {
+		t.Errorf("unexpected rules: %+v", got)
+	}
+	if got := res.RulesFor("X.unknown"); got.Defined || got.Opens != nil {
+		t.Errorf("rules for an app that is not listed: %+v", got)
+	}
+}

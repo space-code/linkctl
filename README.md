@@ -30,6 +30,7 @@ Android App Links are not supported yet.
   - [Build from Source](#build-from-source)
 - [Quick Start](#quick-start)
 - [Usage](#usage)
+  - [Check the Whole Project](#check-the-whole-project)
   - [Debug a Link](#debug-a-link)
   - [Scan a Project](#scan-a-project)
   - [Check the App Configuration](#check-the-app-configuration)
@@ -84,6 +85,9 @@ make install   # installs to /usr/local/bin, override with INSTALL_PREFIX
 ## Quick Start
 
 ```sh
+# Do all domains of the project open the app?
+linkctl debug --project ./MyApp.xcodeproj
+
 # Are the app and the server configured for this link?
 linkctl debug https://example.com/profile --project ./MyApp.xcodeproj
 
@@ -92,6 +96,30 @@ linkctl open https://example.com/profile
 ```
 
 ## Usage
+
+### Check the Whole Project
+
+Without a link, `debug` checks every domain and custom scheme that the project registers, and lists the links that open the app:
+
+```sh
+linkctl debug --project ./MyApp.xcodeproj
+```
+
+```
+ 🎯 MyApp
+
+  ✓  URL Schemes  myapp
+
+  ✗  example.com
+     ✗  AASA  AASA HTTP status 404 (expected 200) at https://www.example.com/.well-known/apple-app-site-association, redirected from example.com
+
+  ✓  link.example.com
+     ✓  App ID     'ABCDE12345.com.example.myapp' is listed in AASA on link.example.com
+     ✓  Rules      These links open the app: /invite/*
+     ✓  Apple CDN  Devices load AASA from Apple CDN, it has the same rules for the app
+```
+
+It cannot know which links you use, so check the important ones as described below.
 
 ### Debug a Link
 
@@ -178,7 +206,7 @@ linkctl cache-reset --platform ios --device "iPhone 17"
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `debug` | Checks a link in the project, on the server, and between the two | `linkctl debug https://example.com/profile -p .` |
+| `debug` | Checks a link in the project, on the server, and between the two. Without a link, checks all domains of the project | `linkctl debug https://example.com/profile -p .` |
 | `scan` | Lists every deep link pattern an Xcode project registers | `linkctl scan ./MyApp.xcodeproj` |
 | `check-app` | Checks that a project is configured to handle a given link | `linkctl check-app "myapp://profile" -p .` |
 | `validate` | Checks the AASA file on the server | `linkctl validate https://example.com/profile` |
@@ -238,8 +266,8 @@ jobs:
 
       - name: Check the links
         run: |
+          linkctl debug --project ./MyApp.xcodeproj
           linkctl debug https://example.com/profile --project ./MyApp.xcodeproj
-          linkctl debug "myapp://profile" --project ./MyApp.xcodeproj
 ```
 
 `ubuntu-latest` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).

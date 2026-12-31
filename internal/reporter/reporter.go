@@ -253,6 +253,55 @@ func PrintDebugReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Repo
 	}
 }
 
+func PrintProjectReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.ProjectReport) {
+	fmt.Fprint(w, " 🍎 PROJECT CHECK [IOS]\n\n")
+	printKV(w, cs, [][]string{{"Project", report.Project}})
+	fmt.Fprintln(w)
+
+	var failed []string
+	warned := false
+	note := func(checks []models.ValidationResult) {
+		for _, c := range checks {
+			warned = warned || c.Status == models.StatusWarning
+		}
+	}
+	for _, t := range report.Targets {
+		fmt.Fprintf(w, " 🎯 %s\n\n", cs.Bold(t.Name))
+		printChecks(w, cs, t.Checks)
+		if len(t.Checks) > 0 {
+			fmt.Fprintln(w)
+		}
+		note(t.Checks)
+		for _, d := range t.Domains {
+			status := models.StatusPass
+			if !d.OK {
+				status = models.StatusFail
+				failed = append(failed, d.Domain)
+			}
+			fmt.Fprintf(w, "  %s  %s\n", StatusIcon(cs, status), cs.Bold(d.Domain))
+			var checks strings.Builder
+			printChecks(&checks, cs, d.Checks)
+			for line := range strings.Lines(checks.String()) {
+				fmt.Fprint(w, "   "+line)
+			}
+			fmt.Fprintln(w)
+			note(d.Checks)
+		}
+	}
+
+	switch {
+	case len(failed) > 0:
+		slices.Sort(failed)
+		fmt.Fprintf(w, "  %s  Links may not open the app: %s\n\n", cs.Red("✗"), strings.Join(slices.Compact(failed), ", "))
+	case !report.OK:
+		fmt.Fprintf(w, "  %s  The project has issues, see the problems above.\n\n", cs.Red("✗"))
+	case warned:
+		fmt.Fprintf(w, "  %s  Links should open the app, but see the warnings above.\n\n", cs.Yellow("⚠"))
+	default:
+		fmt.Fprintf(w, "  %s  Links should open the app.\n\n", cs.Green("✅"))
+	}
+}
+
 func PrintProjectScan(w io.Writer, cs *iostreams.ColorScheme, scan *models.ProjectScan) {
 	icon := "🍎"
 	if scan.Platform == "android" {
