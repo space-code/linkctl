@@ -7,6 +7,7 @@ A command-line debugger for iOS deep links: universal links and custom URL schem
 - **`validate`** checks the `apple-app-site-association` (AASA) file on the server.
 - **`open`** opens a link in a booted iOS simulator.
 - **`devices`** lists booted iOS simulators.
+- **`cache-reset`** clears the universal links cache of a booted iOS simulator.
 
 Android App Links are not supported yet.
 
@@ -37,7 +38,7 @@ make install   # installs to /usr/local/bin, override with INSTALL_PREFIX
 | --- | --- |
 | `scan`, `check-app` | Any platform. With Xcode installed, build settings are resolved by `xcodebuild`; otherwise they are read directly from the project file, without `.xcconfig` files. |
 | `validate` | Network access |
-| `open`, `devices` | macOS with Xcode |
+| `open`, `devices`, `cache-reset` | macOS with Xcode |
 
 ## Usage
 
@@ -55,6 +56,10 @@ linkctl validate https://example.com/profile
 # Open the link in a simulator
 linkctl open "myapp://profile"
 linkctl open https://example.com/profile --device "iPhone 17"
+
+# Make a simulator forget the cached AASA files
+linkctl cache-reset --platform ios
+linkctl cache-reset --platform ios --device "iPhone 17"
 ```
 
 All of these commands, and `devices`, accept `--json`. Run `linkctl <command> --help` for all options.
@@ -63,7 +68,7 @@ All of these commands, and `devices`, accept `--json`. Run `linkctl <command> --
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The check passed (warnings are allowed), or the link was opened |
+| `0` | The check passed (warnings are allowed), the link was opened, or the cache was reset |
 | `1` | A check failed, `scan` found no links, or the command could not run |
 
 ### Limitations
@@ -75,6 +80,8 @@ All of these commands, and `devices`, accept `--json`. Run `linkctl <command> --
 - `validate` requests the file directly from your server, while iOS loads it through Apple's CDN,
   which may still serve an older version.
 - `open` reports that the simulator accepted the link, not which app opened it.
+- `cache-reset` clears the simulator's cache only. Apple's CDN may still serve an older AASA file
+  afterwards.
 
 ## Development
 

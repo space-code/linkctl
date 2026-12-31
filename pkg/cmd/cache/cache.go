@@ -22,12 +22,18 @@ type Options struct {
 type ResetResult struct {
 	Success  bool   `json:"success"`
 	Platform string `json:"platform"`
-	Device   string `json:"device,omitempty"`
-	Message  string `json:"message"`
-	Error    string `json:"error,omitempty"`
+	// Device is the UDID of the simulator, or the --device value if none was selected.
+	Device     string `json:"device,omitempty"`
+	DeviceName string `json:"device_name,omitempty"`
+	Message    string `json:"message"`
+	Error      string `json:"error,omitempty"`
 }
 
 func NewCmdCacheReset(f *cmdutil.Factory) *cobra.Command {
+	return newCmdCacheReset(f, simulator.Xcrun)
+}
+
+func newCmdCacheReset(f *cmdutil.Factory, xcrun simulator.Runner) *cobra.Command {
 	opts := &Options{
 		Factory: f,
 	}
@@ -37,12 +43,12 @@ func NewCmdCacheReset(f *cmdutil.Factory) *cobra.Command {
 		Short: "Reset Universal Links (iOS) or App Links (Android) cache on simulator/emulator",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCacheReset(opts)
+			return runCacheReset(xcrun, opts)
 		},
 	}
 
 	cmd.Flags().StringVarP(&opts.Platform, "platform", "p", "ios", "Platform to reset cache for ios")
-	cmd.Flags().StringVarP(&opts.Device, "device", "d", "", "Target simulator/emulator ID or name")
+	cmd.Flags().StringVarP(&opts.Device, "device", "d", "", "Name or UDID of a booted simulator (required when several are booted)")
 	cmd.Flags().BoolVar(&opts.JSONOutput, "json", false, "Output result as JSON")
 
 	_ = cmd.MarkFlagRequired("platform")
@@ -50,61 +56,63 @@ func NewCmdCacheReset(f *cmdutil.Factory) *cobra.Command {
 	return cmd
 }
 
-func runCacheReset(opts *Options) error {
-	platform := strings.ToLower(strings.TrimSpace(opts.Platform))
+func runCacheReset(xcrun simulator.Runner, opts *Options) error {
 	result := &ResetResult{
-		Platform: platform,
+		Platform: strings.ToLower(strings.TrimSpace(opts.Platform)),
 		Device:   opts.Device,
 	}
 
-	switch platform {
+	var resetErr error
+	switch result.Platform {
 	case "ios":
-		err := simulator.ResetIOSUniversalLinksCache(opts.Device)
-		if err != nil {
-			result.Success = false
-			result.Error = err.Error()
+		resetErr = resetIOS(xcrun, opts.Device, result)
+		result.Message = "Successfully reset iOS Universal Links cache"
+		if resetErr != nil {
 			result.Message = "Failed to reset iOS Universal Links cache"
-		} else {
-			result.Success = true
-			result.Message = "Successfully reset iOS Universal Links cache"
 		}
 	default:
-		err := fmt.Errorf("unsupported platform '%s': must be 'ios'", opts.Platform)
-		result.Success = false
-		result.Error = err.Error()
+		resetErr = fmt.Errorf("unsupported platform '%s': must be 'ios'", opts.Platform)
 		result.Message = "Validation error"
-		_ = printResult(opts, result)
-		return err
 	}
 
-	return printResult(opts, result)
-}
-
-func printResult(opts *Options, result *ResetResult) error {
-	ios := opts.Factory.IOStreams
+	result.Success = resetErr == nil
+	if resetErr != nil {
+		result.Error = resetErr.Error()
+	}
 
 	if opts.JSONOutput {
-		data, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal JSON output: %w", err)
-		}
-		fmt.Fprintln(ios.Out, string(data))
-		return nil
-	}
-
-	cs := ios.ColorScheme()
-
-	if result.Success {
-		fmt.Fprintf(ios.Out, "✔ %s\n", cs.Green(result.Message))
-		if result.Device != "" {
-			fmt.Fprintf(ios.Out, "  └─ Target Device: %s\n", result.Device)
-		}
-	} else {
-		fmt.Fprintf(ios.Out, "✖ %s\n", cs.Red(result.Message))
-		if result.Error != "" {
-			fmt.Fprintf(ios.Out, "  └─ Details: %s\n", result.Error)
+		enc := json.NewEncoder(opts.Factory.IOStreams.Out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(result); err != nil {
+			return fmt.Errorf("encoding JSON: %w", err)
 		}
 	}
 
+	if resetErr != nil {
+		return fmt.Errorf("cache-reset: %w", resetErr)
+	}
+	if !opts.JSONOutput {
+		ios := opts.Factory.IOStreams
+		fmt.Fprintf(ios.Out, "✔ %s\n", ios.ColorScheme().Green(result.Message))
+		fmt.Fprintf(ios.Out, "  └─ Target Device: %s (%s)\n", result.DeviceName, result.Device)
+	}
+	return nil
+}
+
+// resetIOS resets the cache of the simulator matching filter and records it in result.
+func resetIOS(xcrun simulator.Runner, filter string, result *ResetResult) error {
+	booted, err := simulator.BootedDevices(xcrun)
+	if err != nil {
+		return err
+	}
+	device, err := simulator.SelectDevice(booted, filter)
+	if err != nil {
+		return err
+	}
+	result.Device, result.DeviceName = device.UDID, device.Name
+
+	if err := simulator.ResetUniversalLinksCache(xcrun, device.UDID); err != nil {
+		return fmt.Errorf("%s: %w", device, err)
+	}
 	return nil
 }
