@@ -165,3 +165,21 @@ func TestValidateDeepLink_OldLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestUserAgent(t *testing.T) {
+	requests := 0
+	transport := roundTripper(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if ua := r.UserAgent(); !strings.HasPrefix(ua, "linkctl/") {
+			t.Errorf("%s: unexpected User-Agent %q", r.URL, ua)
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+	})
+	if _, err := validator.ValidateDeepLink("https://example.com/a", transport); err != nil {
+		t.Fatal(err)
+	}
+	validator.CheckCDN("example.com", transport)
+	if requests != 3 { // both locations and the CDN
+		t.Errorf("expected 3 requests, got %d", requests)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/space-code/linkctl/internal/build"
 	"github.com/space-code/linkctl/internal/parser"
 )
 
@@ -137,7 +138,15 @@ func newClient(transport http.RoundTripper) *http.Client {
 }
 
 func checkAASA(client *http.Client, targetURL string, res *Result) {
-	resp, err := client.Get(targetURL)
+	req, err := http.NewRequest(http.MethodGet, targetURL, http.NoBody)
+	if err != nil {
+		res.Issues = append(res.Issues, Issue{Level: "error", Message: fmt.Sprintf("Failed to fetch AASA: %v", err)})
+		return
+	}
+	// Some sites block the default User-Agent of Go or never answer to it.
+	req.Header.Set("User-Agent", "linkctl/"+build.Version)
+
+	resp, err := client.Do(req)
 	if err != nil {
 		message := fmt.Sprintf("Failed to fetch AASA: %v", err)
 		var certErr *tls.CertificateVerificationError
