@@ -278,7 +278,7 @@ permissions:
   contents: read
 
 env:
-  LINKCTL_VERSION: v0.1.0
+  LINKCTL_VERSION: v0.2.0
 
 jobs:
   deep-links:

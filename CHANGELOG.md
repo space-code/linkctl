@@ -6,11 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 #### 0.x Releases
+- `0.2.x` Releases - [0.2.0](#020)
 - `0.1.x` Releases - [0.1.0](#010)
 
 ---
 <!-- git-cliff: end of header -->
-## [Unreleased]
+## [0.2.0](https://github.com/space-code/linkctl/releases/tag/v0.2.0)
+
+Released on 2026-12-31.
 
 ### Features
 - Read xcconfig
@@ -77,5 +80,5 @@ Released on 2026-12-31.
 - Integrate `Mise` to the project
 - Generate `go.mod`
 
-[unreleased]: https://github.com/space-code/linkctl/compare/v0.1.0..HEAD
+[0.2.0]: https://github.com/space-code/linkctl/compare/v0.1.0..v0.2.0
 
