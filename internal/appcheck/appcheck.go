@@ -13,7 +13,7 @@ import (
 
 // ErrAndroidNotSupported is returned for Android projects. Reporting an error is
 // deliberate: an empty report would look like a passing one.
-var ErrAndroidNotSupported = errors.New("Android projects are not supported yet, only iOS (.xcodeproj)")
+var ErrAndroidNotSupported = errors.New("only iOS projects (.xcodeproj) are supported, Android is not supported yet")
 
 func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, configuration string) (*models.AppCheckReport, error) {
 	report := &models.AppCheckReport{
