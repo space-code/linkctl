@@ -26,6 +26,7 @@ Android App Links are not supported yet.
 
 - [Requirements](#requirements)
 - [Installation](#installation)
+  - [Homebrew](#homebrew)
   - [Prebuilt Binaries](#prebuilt-binaries)
   - [Build from Source](#build-from-source)
 - [Quick Start](#quick-start)
@@ -58,6 +59,16 @@ Android App Links are not supported yet.
 Building from source requires Go 1.26 or later.
 
 ## Installation
+
+### Homebrew
+
+On macOS and Linux:
+
+```sh
+brew install space-code/tap/linkctl
+```
+
+To update, run `brew upgrade linkctl`. The formula is in [space-code/homebrew-tap](https://github.com/space-code/homebrew-tap).
 
 ### Prebuilt Binaries
 
