@@ -455,3 +455,13 @@ func TestParseXcodeProject_BundleIDFromInfoPlist(t *testing.T) {
 		})
 	}
 }
+
+func TestParseXcodeProject_TeamID(t *testing.T) {
+	projDir, cleanup := createMockProject(t)
+	defer cleanup()
+	rewrite(t, filepath.Join(projDir, "Mock.xcodeproj", "project.pbxproj"), "<key>INFOPLIST_FILE</key>", "<key>DEVELOPMENT_TEAM</key><string>ABCDE12345</string><key>INFOPLIST_FILE</key>")
+
+	if got := parseRelease(t, projDir).TeamID; got != "ABCDE12345" {
+		t.Errorf("team ID = %q", got)
+	}
+}

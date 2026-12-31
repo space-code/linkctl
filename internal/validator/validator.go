@@ -19,19 +19,29 @@ const maxAASASizeBytes = 128 * 1024 // 128 KB limit according to Apple spec
 
 var appIDRegex = regexp.MustCompile(`^[A-Z0-9]{10}\.[a-zA-Z0-9_.-]+$`)
 
+// IsAppID reports whether id has the form "<Prefix>.<BundleID>" of a signed app.
+func IsAppID(id string) bool {
+	return appIDRegex.MatchString(id)
+}
+
 type Issue struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
 }
 
 type Result struct {
-	URL        string  `json:"url"`
-	Domain     string  `json:"domain"`
-	FileType   string  `json:"file_type,omitempty"`
-	ConfigURL  string  `json:"config_url,omitempty"`
-	StatusCode int     `json:"status_code,omitempty"`
-	Issues     []Issue `json:"issues"`
-	Valid      bool    `json:"valid"`
+	URL        string `json:"url"`
+	Domain     string `json:"domain"`
+	FileType   string `json:"file_type,omitempty"`
+	ConfigURL  string `json:"config_url,omitempty"`
+	StatusCode int    `json:"status_code,omitempty"`
+	// AppIDs are the apps listed in the "applinks" section: "<Prefix>.<BundleID>".
+	AppIDs []string `json:"app_ids,omitempty"`
+	Issues []Issue  `json:"issues"`
+
+	rules []appRules // see MatchLink
+
+	Valid bool `json:"valid"`
 }
 
 func (r *Result) HasErrors() bool {
@@ -220,10 +230,11 @@ func validateAASAApplinksDetails(applinks map[string]interface{}, res *Result) {
 
 	for i, entry := range detailsList {
 		validateAASAEntry(entry, i, res)
+		res.rules = append(res.rules, parseRules(applinks, entry, i, res))
 	}
 }
 
-func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
+func entryAppIDs(entry map[string]interface{}) []string {
 	var appIDs []string
 	if appIDStr, ok := entry["appID"].(string); ok {
 		appIDs = append(appIDs, appIDStr)
@@ -236,6 +247,13 @@ func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
 		}
 	}
 
+	return appIDs
+}
+
+func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
+	appIDs := entryAppIDs(entry)
+	res.AppIDs = append(res.AppIDs, appIDs...)
+
 	if len(appIDs) == 0 {
 		res.Issues = append(res.Issues, Issue{
 			Level:   "error",
@@ -243,7 +261,7 @@ func validateAASAEntry(entry map[string]interface{}, index int, res *Result) {
 		})
 	} else {
 		for _, id := range appIDs {
-			if !appIDRegex.MatchString(id) {
+			if !IsAppID(id) {
 				res.Issues = append(res.Issues, Issue{
 					Level:   "warning",
 					Message: fmt.Sprintf("App ID '%s' in entry #%d does not match standard <TeamID>.<BundleID> pattern", id, index),

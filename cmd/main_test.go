@@ -60,6 +60,7 @@ func TestJSONOutput_IsPureJSON(t *testing.T) {
 	tests := map[string][]string{
 		"scan":      {"scan", project, "--json"},
 		"check-app": {"check-app", "https://example.com/a", "-p", project, "--json"},
+		"debug":     {"debug", "myapp://profile", "-p", project, "--json"},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -72,6 +73,13 @@ func TestJSONOutput_IsPureJSON(t *testing.T) {
 				t.Errorf("stdout is not valid JSON:\n%s", stdout)
 			}
 		})
+	}
+}
+
+func TestDebug_FailedCheckExitCode(t *testing.T) {
+	stdout, stderr, code := linkctl(t, "debug", "other://profile", "-p", filepath.Join("testdata", "ios"))
+	if code != 1 || !strings.Contains(stdout, "'other://' is NOT registered") {
+		t.Errorf("exit code %d, stdout: %s, stderr: %s", code, stdout, stderr)
 	}
 }
 

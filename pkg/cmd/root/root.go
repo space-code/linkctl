@@ -3,6 +3,7 @@ package root
 import (
 	cacheCmd "github.com/space-code/linkctl/pkg/cmd/cache"
 	checkCmd "github.com/space-code/linkctl/pkg/cmd/check"
+	debugCmd "github.com/space-code/linkctl/pkg/cmd/debug"
 	devicesCmd "github.com/space-code/linkctl/pkg/cmd/devices"
 	openCmd "github.com/space-code/linkctl/pkg/cmd/open"
 	scanCmd "github.com/space-code/linkctl/pkg/cmd/scan"
@@ -30,6 +31,7 @@ func NewCmdRoot(f *cmdutil.Factory, appVersion string) (*cobra.Command, error) {
 	cmd.AddCommand(versionCmd.NewCmdVersion(f))
 	cmd.AddCommand(devicesCmd.NewCmdDevices(f))
 	cmd.AddCommand(checkCmd.NewCmdCheck(f))
+	cmd.AddCommand(debugCmd.NewCmdDebug(f))
 	cmd.AddCommand(scanCmd.NewCmdScan(f))
 	cmd.AddCommand(openCmd.NewCmdOpen(f))
 	cmd.AddCommand(validateCmd.NewCmdValidate(f))

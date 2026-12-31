@@ -38,6 +38,7 @@ func CheckApp(projectPath string, link *models.DeepLink, targetFilter string, co
 	}
 	report.XcodeProject = proj
 	report.Checks = checkIOS(proj, link, targetFilter)
+	report.CheckedTargets, _ = selectTargets(proj.Targets, targetFilter)
 
 	for _, c := range report.Checks {
 		report.Summary.Total++
@@ -539,6 +540,35 @@ func domainMatchesHost(domains []string, host, prefix string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// AASAHosts returns the hosts whose AASA files iOS uses for target and a link to host.
+// The file of an exact domain comes first, a file of a wildcard one is used when the
+// previous files have no matching rule. The file for "applinks:*.example.com" is served
+// by example.com. The order of the entitlements does not matter.
+//
+// The port is dropped: associated domains have none, iOS always uses 443. A host that
+// the target does not cover is returned as is.
+func AASAHosts(target models.XcodeTarget, host string) []string {
+	hostname, port := splitHostPort(host)
+	host = strings.TrimSuffix(host, ":"+port)
+
+	var hosts []string
+	for _, d := range target.AssociatedDomains {
+		if matched, _ := domainMatchesHost([]string{d}, hostname, "applinks"); !matched {
+			continue
+		}
+		pattern, _, _ := strings.Cut(strings.TrimPrefix(d, "applinks:"), "?")
+		if h := strings.TrimPrefix(pattern, "*."); !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	if len(hosts) == 0 {
+		return []string{host}
+	}
+	// All of them are suffixes of host, so a longer one is more specific.
+	slices.SortFunc(hosts, func(a, b string) int { return len(b) - len(a) })
+	return hosts
 }
 
 // applinksWithPort returns an "applinks:host:port" entry without its port, or false

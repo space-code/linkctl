@@ -194,3 +194,26 @@ func TestDetectPlatform_TrailingSlash(t *testing.T) {
 		t.Errorf("detectPlatform() = %q, %v", got, err)
 	}
 }
+
+func TestAASAHosts(t *testing.T) {
+	tests := []struct {
+		host    string
+		domains []string
+		want    []string
+	}{
+		{"example.com", []string{"applinks:example.com"}, []string{"example.com"}},
+		{"shop.example.com", []string{"applinks:*.example.com?mode=developer", "applinks:*.example.com"}, []string{"example.com"}},
+		{"shop.example.com:8443", []string{"applinks:*.example.com"}, []string{"example.com"}},
+		{"shop.example.com", []string{"applinks:*.example.com", "applinks:shop.example.com"}, []string{"shop.example.com", "example.com"}},
+		{"a.b.example.com", []string{"applinks:*.example.com", "applinks:*.b.example.com"}, []string{"b.example.com", "example.com"}},
+		{"shop.example.com", []string{"webcredentials:*.example.com"}, []string{"shop.example.com"}},
+		{"example.com:8443", []string{"applinks:example.com"}, []string{"example.com"}},
+		{"other.com:8443", []string{"applinks:*.example.com"}, []string{"other.com"}},
+		{"[::1]:8443", nil, []string{"[::1]"}},
+	}
+	for _, tt := range tests {
+		if got := AASAHosts(app("MyApp", tt.domains, nil), tt.host); !slices.Equal(got, tt.want) {
+			t.Errorf("AASAHosts(%v, %q) = %q, want %q", tt.domains, tt.host, got, tt.want)
+		}
+	}
+}
