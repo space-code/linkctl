@@ -35,6 +35,7 @@ Android App Links are not supported yet.
   - [Work with Simulators](#work-with-simulators)
 - [Commands](#commands)
 - [Scripting and CI](#scripting-and-ci)
+  - [GitHub Actions](#github-actions)
 - [Limitations](#limitations)
 - [Communication](#communication)
 - [Contributing](#contributing)
@@ -182,6 +183,51 @@ Exit codes let a script or a CI job stop on a broken configuration:
 |------|---------|
 | `0` | The check passed (warnings are allowed), the link was opened, or the cache was reset |
 | `1` | A check failed, `scan` found no links, or the command could not run |
+
+### GitHub Actions
+
+This workflow fails when the project or the server stops supporting a link. The scheduled run catches server changes that happen without a commit:
+
+```yaml
+name: deep-links
+
+on:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  deep-links:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Install linkctl
+        run: |
+          git clone --depth 1 https://github.com/space-code/linkctl.git "$RUNNER_TEMP/linkctl"
+          make -C "$RUNNER_TEMP/linkctl" install INSTALL_PREFIX="$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check the app configuration
+        run: |
+          linkctl check-app "myapp://profile" --project ./MyApp.xcodeproj
+          linkctl check-app https://example.com/profile --project ./MyApp.xcodeproj
+
+      - name: Check the server
+        run: linkctl validate https://example.com/profile
+```
+
+`ubuntu-latest` also works if the project does not keep signing or `Info.plist` settings in `.xcconfig` files, see [Requirements](#requirements).
+
+These checks cover the configuration that lets a link open the app. To check which screen the app shows, use UI tests.
 
 ## Limitations
 
