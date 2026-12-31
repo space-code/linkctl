@@ -50,17 +50,11 @@ func Run(link *models.DeepLink, opts Options, transport http.RoundTripper) (*Rep
 	if err := report.checkServers(transport); err != nil {
 		return nil, err
 	}
-	for _, server := range report.Servers {
-		report.OK = report.OK && server.Valid
-	}
-	for _, r := range report.Match {
-		report.OK = report.OK && r.Status != models.StatusFail
-	}
 	return report, nil
 }
 
 // checkServers validates the AASA file of every target and compares the target with it.
-// Targets may use different files, see appcheck.AASAHost.
+// Targets may use different files, see appcheck.AASAHosts.
 func (r *Report) checkServers(transport http.RoundTripper) error {
 	link := r.App.Link
 	linkURL, err := url.Parse(link.Raw)
@@ -84,41 +78,81 @@ func (r *Report) checkServers(transport http.RoundTripper) error {
 		return server, nil
 	}
 
-	linkHost := appcheck.AASAHost(models.XcodeTarget{}, link.Host)
+	linkHost := appcheck.AASAHosts(models.XcodeTarget{}, link.Host)[0]
 	if len(r.App.CheckedTargets) == 0 { // reported by the app checks
 		_, err := validate(linkHost)
 		return err
 	}
 
 	for _, target := range r.App.CheckedTargets {
-		host := appcheck.AASAHost(target, link.Host)
-		server, err := validate(host)
-		if err != nil {
-			return err
-		}
-		if host != linkHost {
-			r.Match = append(r.Match, models.ValidationResult{
-				Check:   fmt.Sprintf("[%s] AASA Host", target.Name),
-				Status:  models.StatusInfo,
-				Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
+		var results []models.ValidationResult
+		ok := true
+		for _, host := range appcheck.AASAHosts(target, link.Host) {
+			server, err := validate(host)
+			if err != nil {
+				return err
+			}
+			if host != linkHost {
+				results = append(results, models.ValidationResult{
+					Check:   "AASA Host",
+					Status:  models.StatusInfo,
+					Message: fmt.Sprintf("'%s' is covered by '*.%s', iOS loads AASA from %s", linkHost, host, host),
+				})
+			}
+			compared, decided := matchServer(target, server, host, linkURL)
+			if decided {
+				// The files before this one do not affect the link, whatever is wrong with them.
+				supersede(results, host)
+				ok = true
+			}
+			results = append(results, compared...)
+			ok = ok && server.Valid && !slices.ContainsFunc(compared, func(c models.ValidationResult) bool {
+				return c.Status == models.StatusFail
 			})
+			if decided {
+				break
+			}
 		}
-		result, appIDs := matchApp(target, host, server.AppIDs)
-		result.Check = fmt.Sprintf("[%s] App ID", target.Name)
-		r.Match = append(r.Match, result)
-
-		if len(appIDs) > 0 { // otherwise no rules apply to the app
-			result = matchPath(server, host, appIDs, linkURL)
-			result.Check = fmt.Sprintf("[%s] Link Path", target.Name)
+		for _, result := range results {
+			result.Check = fmt.Sprintf("[%s] %s", target.Name, result.Check)
 			r.Match = append(r.Match, result)
 		}
+		r.OK = r.OK && ok
 	}
 	return nil
 }
 
+// matchServer compares target and link with the AASA file on host. It also reports
+// whether the file decides about the link, otherwise iOS tries the file of a less
+// specific domain.
+func matchServer(target models.XcodeTarget, server *validator.Result, host string, link *url.URL) ([]models.ValidationResult, bool) {
+	result, appIDs := matchApp(target, host, server.AppIDs)
+	result.Check = "App ID"
+	results := []models.ValidationResult{result}
+	if len(appIDs) == 0 { // no rules apply to the app
+		return results, false
+	}
+
+	result, decided := matchPath(server, host, appIDs, link)
+	result.Check = "Link Path"
+	return append(results, result), decided
+}
+
+// supersede turns the problems in results into warnings, because iOS uses the AASA file
+// on host for the link.
+func supersede(results []models.ValidationResult, host string) {
+	for i := range results {
+		if s := results[i].Status; s == models.StatusFail || s == models.StatusSkip {
+			results[i].Status = models.StatusWarning
+			results[i].Detail = fmt.Sprintf("This does not affect the link, iOS uses the rules from %s", host)
+		}
+	}
+}
+
 // matchPath checks that the rules in the AASA file on host let link open the app. The
 // app may be listed under several IDs when its team is unknown, one of them is enough.
-func matchPath(server *validator.Result, host string, appIDs []string, link *url.URL) models.ValidationResult {
+// The second result tells whether the rules decide about the link.
+func matchPath(server *validator.Result, host string, appIDs []string, link *url.URL) (models.ValidationResult, bool) {
 	appID := appIDs[0]
 	match := server.MatchLink(appID, link)
 	for _, id := range appIDs[1:] {
@@ -137,19 +171,19 @@ func matchPath(server *validator.Result, host string, appIDs []string, link *url
 		return models.ValidationResult{
 			Status:  models.StatusPass,
 			Message: fmt.Sprintf("'%s' is allowed by the rule %s", shown, match.Rule),
-		}
+		}, true
 	case validator.Excluded:
 		return models.ValidationResult{
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("'%s' is excluded by the rule %s", shown, match.Rule),
 			Detail:  "The link opens in the browser. The first matching rule wins, put a rule that allows the link before this one",
-		}
+		}, true
 	case validator.NoRules:
 		return models.ValidationResult{
 			Status:  models.StatusWarning,
 			Message: fmt.Sprintf("AASA on %s has no 'components' or 'paths' for '%s'", host, appID),
 			Detail:  "Add the rules to say which links open the app",
-		}
+		}, true
 	default:
 		detail := "The link opens in the browser. There are no valid rules for the app"
 		if len(match.Rules) > 0 {
@@ -159,7 +193,7 @@ func matchPath(server *validator.Result, host string, appIDs []string, link *url
 			Status:  models.StatusFail,
 			Message: fmt.Sprintf("No rule in AASA on %s allows '%s'", host, shown),
 			Detail:  detail,
-		}
+		}, false
 	}
 }
 

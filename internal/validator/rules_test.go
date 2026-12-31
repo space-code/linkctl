@@ -79,6 +79,11 @@ func TestMatchLink(t *testing.T) {
 		{"unicode needs percentEncoded", entry(`"components": [{"/": "/café"}]`), "/caf%C3%A9", validator.NotMatched},
 		{"unicode", entry(`"components": [{"/": "/caf?", "?": {"é": "ü"}, "percentEncoded": false}]`), "/caf%C3%A9?%C3%A9=%C3%BC", validator.Allowed},
 
+		{"typed unicode in the query", entry(`"components": [{"?": {"n": "%C3%A9%20x"}}]`), "/?n=é x", validator.Allowed},
+		{"typed unicode is encoded", entry(`"components": [{"?": {"n": "?"}}]`), "/?n=é", validator.NotMatched},
+		{"typed unicode without percentEncoded", entry(`"components": [{"?": {"n": "?"}, "percentEncoded": false}]`), "/?n=é", validator.Allowed},
+		{"escapes in the query are kept", entry(`"components": [{"?": "n=%C3%A9%C3%A9"}]`), "/?n=%C3%A9é", validator.Allowed},
+
 		{"entry defaults", entry(`"defaults": {"caseSensitive": false}, "components": [{"/": "/A"}]`), "/a", validator.Allowed},
 		{"component overrides defaults", entry(`"defaults": {"caseSensitive": false}, "components": [{"/": "/A", "caseSensitive": true}]`), "/a", validator.NotMatched},
 		{
@@ -163,6 +168,13 @@ func TestMatchLink_SameAsSwcutil(t *testing.T) {
 		{"/abc", `"components": [{"/": "/abc?"}]`, false},
 		{"/abc", `"components": [{"/": "/????"}]`, false},
 		{"/abcd/", `"components": [{"/": "/?????*"}]`, true},
+
+		// Names of query items are case-sensitive even with "caseSensitive": false.
+		{"/h?articlenumber=1234", `"components": [{"/": "/h", "?": {"articleNumber": "????"}, "caseSensitive": false}]`, false},
+		{"/h?articleNumber=ABCD", `"components": [{"/": "/h", "?": {"articleNumber": "abcd"}, "caseSensitive": false}]`, true},
+		{"/h?a=1", `"components": [{"/": "/h", "?": {"A": "?*"}}]`, false},
+		{"/h?n=%C3%A9", `"components": [{"/": "/h", "?": {"n": "%C3%A9"}}]`, true},
+		{"/h?n=%C3%A9", `"components": [{"/": "/h", "?": {"n": "?"}}]`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.link+" "+tt.rules, func(t *testing.T) {

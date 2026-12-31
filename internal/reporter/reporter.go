@@ -239,9 +239,9 @@ func PrintDebugReport(w io.Writer, cs *iostreams.ColorScheme, report *debug.Repo
 	}
 
 	if report.OK {
-		fmt.Fprintf(w, "  %s  No errors found for this link.\n\n", cs.Green("✅"))
+		fmt.Fprintf(w, "  %s  The link should open the app.\n\n", cs.Green("✅"))
 	} else {
-		fmt.Fprintf(w, "  %s  The link may not open the app, see the errors above.\n\n", cs.Red("✗"))
+		fmt.Fprintf(w, "  %s  The link may not open the app, see the problems above.\n\n", cs.Red("✗"))
 	}
 }
 

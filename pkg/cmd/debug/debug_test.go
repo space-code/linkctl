@@ -68,8 +68,8 @@ func TestDebugCmd_JSON(t *testing.T) {
 
 func TestDebugCmd_Text(t *testing.T) {
 	tests := map[string][]string{
-		"https://example.com/a": {"APP CONFIG CHECK", "Validation report", "APP AND SERVER MATCH", "'/a' is allowed", "No errors found"},
-		"myapp://profile":       {"APP CONFIG CHECK", "need no server configuration", "No errors found"},
+		"https://example.com/a": {"APP CONFIG CHECK", "Validation report", "APP AND SERVER MATCH", "'/a' is allowed", "The link should open the app"},
+		"myapp://profile":       {"APP CONFIG CHECK", "need no server configuration", "The link should open the app"},
 	}
 	for link, sections := range tests {
 		t.Run(link, func(t *testing.T) {

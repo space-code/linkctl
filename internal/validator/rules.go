@@ -89,7 +89,7 @@ func firstMatch(rules []rule, link *url.URL) LinkMatch {
 func (r *rule) matches(link *url.URL) bool {
 	return r.matchPath(link.EscapedPath()) &&
 		r.matchText(r.fragment, link.EscapedFragment()) &&
-		r.matchQuery(link.RawQuery)
+		r.matchQuery(encodeQuery(link.RawQuery))
 }
 
 // matchPath ignores a trailing slash, as iOS does: "/a" and "/a/" match the same rules.
@@ -189,6 +189,21 @@ func (r *rule) matchText(pattern, encoded string) bool {
 
 func wildcards(text string) string {
 	return strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(text))
+}
+
+// encodeQuery percent-encodes the characters that Foundation's URL encodes in a query.
+// url.URL encodes the path and the fragment, but keeps the query as it was typed.
+// Existing escapes are kept.
+func encodeQuery(query string) string {
+	var out strings.Builder
+	for _, b := range []byte(query) {
+		if b <= ' ' || b >= 0x7f || strings.IndexByte("\"<>[\\]^`{|}", b) >= 0 {
+			fmt.Fprintf(&out, "%%%02X", b)
+		} else {
+			out.WriteByte(b)
+		}
+	}
+	return out.String()
 }
 
 func decode(s string) string {

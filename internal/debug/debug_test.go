@@ -211,3 +211,59 @@ func TestRun_LinkPath(t *testing.T) {
 		})
 	}
 }
+
+// An exact domain has priority over a wildcard one, whose rules are used only when the
+// exact one has no matching rule.
+func TestCheckServers_FallsBackToWildcard(t *testing.T) {
+	const listed, other = `"appID": "ABCDE12345.com.example.app"`, `"appID": "ABCDE12345.com.example.other"`
+	target := models.XcodeTarget{
+		Name: "MyApp", BundleID: "com.example.app",
+		AssociatedDomains: []string{"applinks:*.example.com", "applinks:shop.example.com"},
+	}
+
+	tests := []struct {
+		name, shop, base string // entries of the AASA files, "" for 404
+		ok               bool
+		want             []string
+	}{
+		{"exact allows", listed + `, "paths": ["/a"]`, "", true, []string{"App ID=PASS", "Link Path=PASS"}},
+		{"exact excludes", listed + `, "paths": ["NOT /a"]`, listed + `, "paths": ["*"]`, false, []string{"App ID=PASS", "Link Path=FAIL"}},
+		{"base allows", listed + `, "paths": ["/b"]`, listed + `, "paths": ["*"]`, true, []string{"App ID=PASS", "Link Path=WARN", "AASA Host=INFO", "App ID=PASS", "Link Path=PASS"}},
+		{"base excludes", listed + `, "paths": ["/b"]`, listed + `, "paths": ["NOT /a"]`, false, []string{"App ID=PASS", "Link Path=WARN", "AASA Host=INFO", "App ID=PASS", "Link Path=FAIL"}},
+		{"app only in base", other + `, "paths": ["*"]`, listed + `, "paths": ["*"]`, true, []string{"App ID=WARN", "AASA Host=INFO", "App ID=PASS", "Link Path=PASS"}},
+		{"only base has a file", "", listed + `, "paths": ["*"]`, true, []string{"App ID=WARN", "AASA Host=INFO", "App ID=PASS", "Link Path=PASS"}},
+		{"nothing matches", listed + `, "paths": ["/b"]`, listed + `, "paths": ["/c"]`, false, []string{"App ID=PASS", "Link Path=FAIL", "AASA Host=INFO", "App ID=PASS", "Link Path=FAIL"}},
+		{"no files", "", "", false, []string{"App ID=SKIP", "AASA Host=INFO", "App ID=SKIP"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			link, err := parser.Parse("https://shop.example.com/a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := map[string]string{"shop.example.com": tt.shop, "example.com": tt.base}
+			transport := roundTripper(func(r *http.Request) (*http.Response, error) {
+				res := &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}
+				if e := entries[r.URL.Host]; e != "" {
+					res.StatusCode = http.StatusOK
+					res.Header.Set("Content-Type", "application/json")
+					res.Body = io.NopCloser(strings.NewReader(`{"applinks": {"details": [{` + e + `}]}}`))
+				}
+				return res, nil
+			})
+
+			report := &Report{App: &models.AppCheckReport{Link: link, CheckedTargets: []models.XcodeTarget{target}}, OK: true}
+			if err := report.checkServers(transport); err != nil {
+				t.Fatal(err)
+			}
+			want := make([]string, len(tt.want))
+			for i, w := range tt.want {
+				want[i] = "[MyApp] " + w
+			}
+			if got := statuses(report.Match); report.OK != tt.ok || !slices.Equal(got, want) {
+				t.Errorf("ok = %v, match = %v, want ok = %v, %v", report.OK, got, tt.ok, want)
+			}
+		})
+	}
+}
